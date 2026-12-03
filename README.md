@@ -27,7 +27,7 @@ Setup
 1. Setup the CircuitPython for Raspberry Pi Pico W.  
    Refer `circuitpython_install/README.md`.
 
-2. Copy `settings.toml.example` to `settings.toml`, set your WiFi SSID and password.  
+2. Run `./setup.sh` to copy `settings.toml.example` to `settings.toml`, then set your WiFi SSID and password in it.  
 
 3. Run `./upload.sh` to upload the code to the board.
 
