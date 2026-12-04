@@ -392,6 +392,10 @@ def send_redirect(sock, location):
     send_all(sock, headers.encode("utf8"))
 
 
+# Allocated once at startup, while the heap is still unfragmented.
+file_buffer = bytearray(1024)
+
+
 def serve_static(sock, path):
     path = path.split("?")[0]
     if path in REDIRECT_PATHS:
@@ -402,15 +406,36 @@ def serve_static(sock, path):
         send_response(sock, "404 Not Found", "text/plain", "Not Found")
         return
     file_path, content_type = entry
+    # Streamed in small chunks through one reused buffer, never read whole: a
+    # Pico W (RP2040) has far less free heap than a Pico 2 W once WiFi is up,
+    # and holding the ~27KB page — plus a second copy with the headers joined
+    # on — fails there with MemoryError.
     try:
-        with open(file_path, "rb") as f:
-            body = f.read()
-        send_response(sock, "200 OK", content_type, body)
+        size = os.stat(file_path)[6]
+        f = open(file_path, "rb")
     except OSError as e:
         print(f"Could not read {file_path}: {e}")
         send_response(
             sock, "500 Internal Server Error", "text/plain", "Internal Server Error"
         )
+        return
+    # From here a failure is the socket's, and headers may already be out —
+    # no 500 after them; the main loop logs it and closes the connection.
+    with f:
+        headers = (
+            "HTTP/1.1 200 OK\r\n"
+            f"Content-Type: {content_type}\r\n"
+            f"Content-Length: {size}\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+        )
+        send_all(sock, headers.encode("utf8"))
+        view = memoryview(file_buffer)
+        while True:
+            n = f.readinto(file_buffer)
+            if not n:
+                break
+            send_all(sock, view[:n])
 
 
 # Seq token of the most recently executed command. The web UI retries a

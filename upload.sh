@@ -5,9 +5,9 @@ cd "$(dirname "$0")"
 
 DEST="upload-to-board"
 
-# Default upload is just code.py and public/. EXTRA_ITEMS ship only with
-# --all, or automatically when the board doesn't have them yet.
-EXTRA_ITEMS=(boot.py lib settings.toml)
+# Default upload is code.py, public/ and settings.toml. EXTRA_ITEMS ship only
+# with --all, or automatically when the board doesn't have them yet.
+EXTRA_ITEMS=(boot.py lib)
 
 ALL=0
 for arg in "$@"; do
@@ -15,7 +15,7 @@ for arg in "$@"; do
         --all) ALL=1 ;;
         *)
             echo "Usage: $0 [--all]" >&2
-            echo "  --all  upload boot.py, lib/ and settings.toml too, not just code.py and public/" >&2
+            echo "  --all  upload boot.py and lib/ too, not just code.py, public/ and settings.toml" >&2
             exit 1
             ;;
     esac
@@ -31,7 +31,7 @@ for candidate in /Volumes/CIRCUITPY /media/*/CIRCUITPY /run/media/*/CIRCUITPY; d
     fi
 done
 
-ITEMS=(code.py public)
+ITEMS=(code.py public settings.toml)
 if [ "$ALL" -eq 1 ]; then
     ITEMS+=("${EXTRA_ITEMS[@]}")
 elif [ -n "$BOARD" ]; then
@@ -39,10 +39,20 @@ elif [ -n "$BOARD" ]; then
         if [ ! -e "$BOARD/$item" ]; then
             echo "$item is missing on the board — including it in this upload."
             ITEMS+=("$item")
+        elif [ "$item" = "lib" ] && [ -d lib ]; then
+            # A fresh CircuitPython install creates an empty lib/, so the
+            # folder being there says nothing: check each library inside.
+            for library in lib/*; do
+                if [ ! -e "$BOARD/$library" ]; then
+                    echo "$library is missing on the board — including lib/ in this upload."
+                    ITEMS+=("lib")
+                    break
+                fi
+            done
         fi
     done
 else
-    echo "No board mounted to check for missing files — staging only code.py and public/. Use --all to stage everything." >&2
+    echo "No board mounted to check for missing files — staging only code.py, public/ and settings.toml. Use --all to stage everything." >&2
 fi
 
 rm -rf "$DEST"
