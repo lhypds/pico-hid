@@ -40,6 +40,10 @@ Monitoring
 Use `screen.sh` to open a serial console to the board.  
 You should see it booting and connecting to WiFi.  
 
+Run `./scan.sh` to find boards on the network. It checks every address in this
+machine's /24 subnet on port 80 and lists each board's IP, id and page URL. Pass
+a subnet to scan a different one: `./scan.sh 192.168.1`.  
+
 The onboard LED doubles as an activity light: it lights up whenever a request
 arrives and goes out shortly after, so you can tell at a glance whether the
 board is receiving anything without opening the console.  
