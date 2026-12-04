@@ -310,9 +310,16 @@ print(f"Interval: {mouse_move_interval}s")
 
 # Static files for the browser UI, served on GET. One self-contained page —
 # CSS and JS inlined — so loading it costs one request instead of one per asset.
+# The page lives at /<board_id> only. "/" and "/index.html" redirect there by
+# IP — opening http://<board_id>.local/ lands on http://<ip>/<board_id>, so the
+# slow .local lookup isn't repeated for every command the page sends. The page
+# posts commands to "/" absolutely, which this path doesn't affect.
+HOME_PATH = f"/{board_id}"
+HOME_URL = f"http://{ip_address}{HOME_PATH}"
+REDIRECT_PATHS = ("/", "/index.html")
+print(f"Home page: {HOME_URL}")
 STATIC_FILES = {
-    "/": ("public/index.html", "text/html"),
-    "/index.html": ("public/index.html", "text/html"),
+    HOME_PATH: ("public/index.html", "text/html"),
 }
 
 
@@ -374,8 +381,23 @@ def send_response(sock, status, content_type, body):
     send_all(sock, headers.encode("utf8") + body)
 
 
+def send_redirect(sock, location):
+    headers = (
+        "HTTP/1.1 302 Found\r\n"
+        f"Location: {location}\r\n"
+        "Content-Length: 0\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+    )
+    send_all(sock, headers.encode("utf8"))
+
+
 def serve_static(sock, path):
-    entry = STATIC_FILES.get(path.split("?")[0])
+    path = path.split("?")[0]
+    if path in REDIRECT_PATHS:
+        send_redirect(sock, HOME_URL)
+        return
+    entry = STATIC_FILES.get(path)
     if entry is None:
         send_response(sock, "404 Not Found", "text/plain", "Not Found")
         return

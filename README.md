@@ -132,7 +132,9 @@ Web UI
 
 <img width="320" alt="202608050341_pico" src="https://github.com/user-attachments/assets/5c743fc2-034c-4612-ae45-af75616a891c" />
 
-Open the board's address in a browser (e.g. `http://ph-3f9a.local`). The page is
+Open the board's address in a browser (e.g. `http://ph-3f9a.local`). It redirects
+to the page at the board's IP, `http://<ip>/ph-3f9a`, which is the page's own
+address and can be bookmarked (until the router hands out a new IP). The page is
 `public/index.html` — one self-contained file, no build step, CSS and JS inlined so
 the board serves it in a single request.
 
