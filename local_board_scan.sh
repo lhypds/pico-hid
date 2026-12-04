@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
-# Scan the local /24 network for Pico HID boards on port 80.
+# Watch the local /24 network for Pico HID boards on port 80. Scans over and
+# over, adding each board to the list the first time it answers, and noting a
+# board that comes back on a new IP. Ctrl-C stops it and prints the list.
 #
-#   ./scan.sh              scan this machine's subnet
-#   ./scan.sh 192.168.1    scan 192.168.1.1 - 192.168.1.254
+#   ./local_board_scan.sh              watch this machine's subnet
+#   ./local_board_scan.sh 192.168.1    watch 192.168.1.1 - 192.168.1.254
+#   ./local_board_scan.sh --once       scan once, print the list, exit
+#   INTERVAL=30 ./local_board_scan.sh  wait 30s between scans (default 10)
 #
 # A board answers GET / with a redirect to http://<ip>/ph-xxxx; that is what
 # identifies it. Older firmware that serves the page at / directly is spotted
 # by the page's <title>.
 set -euo pipefail
 
-PREFIX="${1:-}"
+ONCE=0
+PREFIX=""
+for arg in "$@"; do
+    case "$arg" in
+    --once) ONCE=1 ;;
+    -h | --help)
+        sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *) PREFIX="$arg" ;;
+    esac
+done
+INTERVAL="${INTERVAL:-10}"
 
 if [ -z "$PREFIX" ]; then
     IP=""
-    if command -v route >/dev/null && [ "$(uname)" = "Darwin" ]; then
+    if [ "$(uname)" = "Darwin" ]; then
         IFACE=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')
         [ -n "$IFACE" ] && IP=$(ipconfig getifaddr "$IFACE" 2>/dev/null || true)
     elif command -v ip >/dev/null; then
@@ -42,22 +58,73 @@ probe() {
         echo "$ip ${BASH_REMATCH[1]} $location"
     elif [ "$code" = "200" ] &&
         curl -s --max-time 3 "http://$ip/" 2>/dev/null | grep -q '<title>pico-hid</title>'; then
-        echo "$ip ? http://$ip/ (older firmware)"
+        echo "$ip ? http://$ip/"
     fi
 }
 export -f probe
 
-echo "Scanning $PREFIX.1-254 on port 80..." >&2
-RESULTS=$(seq 1 254 | sed "s/^/$PREFIX./" |
-    xargs -P 64 -I{} bash -c 'probe "$1"' _ {} |
-    sort -t. -k4,4n)
+scan() {
+    seq 1 254 | sed "s/^/$PREFIX./" |
+        xargs -P 64 -I{} bash -c 'probe "$1"' _ {} |
+        sort -t. -k4,4n
+}
 
-if [ -z "$RESULTS" ]; then
-    echo "No boards found." >&2
-    exit 1
+# The list: one "key ip id url" line per board. Keyed by board id, so a board
+# that moves to a new IP stays one entry; older firmware has no id to give, so
+# it is keyed by IP.
+LIST=$(mktemp -t pico-hid-boards.XXXXXX)
+
+print_list() {
+    if [ ! -s "$LIST" ]; then
+        echo "No boards found."
+        return
+    fi
+    printf '%-16s %-8s %s\n' "IP" "BOARD" "URL"
+    sort -t' ' -k2,2 "$LIST" | while read -r _ ip id url; do
+        printf '%-16s %-8s %s%s\n' "$ip" "$id" "$url" \
+            "$([ "$id" = "?" ] && echo " (older firmware)")"
+    done
+}
+
+finish() {
+    trap - INT TERM
+    echo
+    print_list
+    rm -f "$LIST"
+    exit 0
+}
+
+if [ "$ONCE" = 1 ]; then
+    scan | while read -r ip id url; do
+        key="$id"; [ "$id" = "?" ] && key="$ip"
+        echo "$key $ip $id $url" >>"$LIST"
+    done
+    print_list
+    found=$([ -s "$LIST" ] && echo 1 || echo 0)
+    rm -f "$LIST"
+    [ "$found" = 1 ]
+    exit
 fi
 
-printf '%-16s %-8s %s\n' "IP" "BOARD" "URL"
-while read -r ip id url rest; do
-    printf '%-16s %-8s %s%s\n' "$ip" "$id" "$url" "${rest:+ $rest}"
-done <<<"$RESULTS"
+trap finish INT TERM
+echo "Watching $PREFIX.1-254 on port 80, every ${INTERVAL}s. Ctrl-C to stop." >&2
+
+while true; do
+    while read -r ip id url; do
+        [ -z "$ip" ] && continue
+        key="$id"; [ "$id" = "?" ] && key="$ip"
+        now=$(date +%H:%M:%S)
+        old=$(awk -v k="$key" '$1 == k' "$LIST")
+        if [ -z "$old" ]; then
+            echo "$key $ip $id $url" >>"$LIST"
+            echo "$now  + $id  $url$([ "$id" = "?" ] && echo " (older firmware)")"
+        elif [ "$(echo "$old" | awk '{print $2}')" != "$ip" ]; then
+            awk -v k="$key" '$1 != k' "$LIST" >"$LIST.tmp"
+            echo "$key $ip $id $url" >>"$LIST.tmp"
+            mv "$LIST.tmp" "$LIST"
+            echo "$now  ~ $id  now at $url"
+        fi
+    done < <(scan)
+    sleep "$INTERVAL" &
+    wait $! 2>/dev/null || true
+done
