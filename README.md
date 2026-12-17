@@ -77,7 +77,8 @@ still posts there gets a 404 and nothing is typed. The path is the one
 
 `GET /api/status` answers with the board's id and address, WiFi network and
 signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
-started (`uptime`), commands run, and whether auto movement is on. `"device":
+started (`uptime`), commands run, whether auto movement is on, and whether
+absolute mouse positioning is (`mouse_absolute`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
 button — tells one from anything else that answers on port 80.  
 
@@ -140,6 +141,29 @@ Mouse event support:
    `DOUBLE_CLICK` sent while the button is held lands as up-down-up,  
    completing the held press into a double-click.  
 Note: the `x` and `y` is relative coordinate.  
+
+* Mouse, absolute coordinates (optional)
+
+Set `MOUSE_ABSOLUTE=1` in `settings.toml` to also have commands that take a
+position on the screen, measured from its top left corner:  
+`MOVE_TO(x,y)`, `CLICK_AT(x,y)`, `RIGHT_CLICK_AT(x,y)`, `DOUBLE_CLICK_AT(x,y)`,
+`PRESS_AT(x,y)`, `RELEASE_AT(x,y)`  
+For example, `mouse=CLICK_AT(960,540)`. The relative commands above, and the
+trackpads that use them, work as before.  
+
+Set `SCREEN_WIDTH` and `SCREEN_HEIGHT` to the target machine's screen size to
+give `x` and `y` in its pixels. On a scaled (HiDPI / Retina) display either the
+scaled or the physical size works, as long as `x` and `y` use the same one.
+Without them, `x` and `y` run from 0 to 32767 across the screen. Positions
+outside the screen are moved to its edge.  
+
+The setting adds a USB device, which happens in `boot.py`. To turn it on, run
+`./upload.sh --all` (a plain `./upload.sh` doesn't update `boot.py`) and then
+`./reboot.sh`. While it is off these commands do nothing, though the board still
+answers `OK`; the serial console says why.  
+
+With several monitors, the target's OS decides whether the range covers the main
+one or all of them.  
 
 * Auto Movement
 

@@ -63,6 +63,16 @@ func mouseMove(x, y int) {
 	sendRequest(fmt.Sprintf("mouse=MOVE(%d,%d)", x, y))
 }
 
+// The two below take a position on the screen rather than an offset, and need
+// MOUSE_ABSOLUTE=1 in the board's settings.toml.
+func mouseMoveTo(x, y int) {
+	sendRequest(fmt.Sprintf("mouse=MOVE_TO(%d,%d)", x, y))
+}
+
+func mouseClickAt(x, y int) {
+	sendRequest(fmt.Sprintf("mouse=CLICK_AT(%d,%d)", x, y))
+}
+
 func typing(text string) {
 	sendRequest("typing=" + text)
 }

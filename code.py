@@ -293,6 +293,45 @@ def parse_mouse(action_str):
         return None, 0, 0
 
 
+# Absolute positioning, through the extra pointer boot.py declares when
+# MOUSE_ABSOLUTE is on; None when it is off. Each command moves to a point on
+# the screen, then does what its relative counterpart does in place.
+ABSOLUTE_RANGE = 32768
+ABSOLUTE_ACTIONS = {
+    "MOVE_TO": "MOVE",
+    "CLICK_AT": "CLICK",
+    "RIGHT_CLICK_AT": "RIGHT_CLICK",
+    "DOUBLE_CLICK_AT": "DOUBLE_CLICK",
+    "PRESS_AT": "PRESS",
+    "RELEASE_AT": "RELEASE",
+}
+screen_width = int(os.getenv("SCREEN_WIDTH") or ABSOLUTE_RANGE)
+screen_height = int(os.getenv("SCREEN_HEIGHT") or ABSOLUTE_RANGE)
+# boot.py lists it after the standard mouse, so it is the second device that
+# calls itself a mouse.
+pointers = [d for d in usb_hid.devices if d.usage_page == 0x01 and d.usage == 0x02]
+absolute_mouse = pointers[1] if len(pointers) > 1 else None
+print(f"Absolute mouse: {'enabled' if absolute_mouse else 'disabled'}")
+
+
+def scale_absolute(value, size):
+    """Map a screen coordinate to the middle of its pixel in the HID range."""
+    value = min(size - 1, max(0, value))
+    return (2 * value + 1) * ABSOLUTE_RANGE // (2 * size)
+
+
+def move_absolute(x, y):
+    x = scale_absolute(x, screen_width)
+    y = scale_absolute(y, screen_height)
+    # Hosts may drop a report that repeats the last position, even when
+    # relative moves have taken the cursor elsewhere since. Landing one unit
+    # off first (less than a pixel) makes the real position always a change.
+    for px, py in ((x ^ 1, y ^ 1), (x, y)):
+        absolute_mouse.send_report(
+            bytes((0, px & 0xFF, px >> 8, py & 0xFF, py >> 8))
+        )
+
+
 # Periodic mouse jiggle. Interval defaults to 30s when MOUSE_MOVE_INTERVAL is
 # unset; AUTOMOVE_AUTOSTART=0 boots with it off. Either way it stays
 # controllable at runtime via automove=START / automove=STOP.
@@ -470,6 +509,7 @@ def send_status(sock):
         "commands": command_count,
         "automove": auto_move_enabled,
         "automove_interval": mouse_move_interval,
+        "mouse_absolute": absolute_mouse is not None,
         "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
     }
     send_response(sock, "200 OK", "application/json", json.dumps(status))
@@ -595,6 +635,12 @@ while True:
             elif body.startswith("mouse="):
                 action, x, y = parse_mouse(body.split("=", 1)[1].strip())
                 print(f"Mouse event: {action} ({x},{y})")
+                if action in ABSOLUTE_ACTIONS and absolute_mouse:
+                    move_absolute(x, y)
+                    action = ABSOLUTE_ACTIONS[action]
+                    x = y = 0  # already there; the rest happens in place
+                    if action != "MOVE":
+                        time.sleep(wt)
                 # The pre-click sleep lets the host settle after a real move;
                 # clicking in place (0,0) — all the web UI ever sends — skips
                 # it, so a click lands the moment the command arrives.
@@ -638,6 +684,8 @@ while True:
                     # Wheel notches in y; positive scrolls up. Coalesced
                     # client-side like MOVE, so no trailing sleep either.
                     mouse.move(0, 0, y)
+                elif action in ABSOLUTE_ACTIONS:
+                    print(f"{action} needs MOUSE_ABSOLUTE=1 and a hard reset")
                 else:
                     print(f"Invalid mouse action: {action}")
 

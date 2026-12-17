@@ -5,3 +5,11 @@ WIFI_PASSWORD=
 # Runtime commands automove=START / automove=STOP work regardless.
 AUTOMOVE_AUTOSTART=1
 MOUSE_MOVE_INTERVAL=60
+
+# Absolute mouse positioning: MOVE_TO(x,y), CLICK_AT(x,y) and friends.
+# 1 = on, 0 = off (default if unset). Takes a hard reset (./reboot.sh).
+MOUSE_ABSOLUTE=0
+# The target machine's screen size, in the units you want x and y to be in.
+# Unset, x and y run from 0 to 32767 across the whole screen.
+# SCREEN_WIDTH=1920
+# SCREEN_HEIGHT=1080
