@@ -40,6 +40,13 @@ Monitoring
 Use `screen.sh` to open a serial console to the board.  
 You should see it booting and connecting to WiFi.  
 
+Run `./local_board_scan.sh` to find boards on the network. It checks every
+address in this machine's /24 subnet on port 80, over and over (every 10s, or
+`INTERVAL=30` for 30s), and prints each board's id and page URL the first time
+it answers, and again if it comes back on a new IP. Ctrl-C stops it and prints
+the full list. `--once` scans a single time instead; pass a subnet to watch a
+different one: `./local_board_scan.sh 192.168.1`.  
+
 The onboard LED doubles as an activity light: it lights up whenever a request
 arrives and goes out shortly after, so you can tell at a glance whether the
 board is receiving anything without opening the console.  
@@ -53,7 +60,8 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 
 | | Path | |
 |------|------|------|
-| `GET` | `/` | The status page |
+| `GET` | `/` | Redirects to the status page, by IP |
+| `GET` | `/ph-3f9a` (the board's id) | The status page |
 | `GET` | `/control` | The control page: text field, keyboard mirror, trackpad |
 | `GET` | `/api/status` | The board's state, as JSON |
 | `POST` | `/api/control` | One command |
@@ -61,7 +69,7 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 Commands are POSTed to `/api/control`, one per request, as raw text:  
 `curl -d 'keycode=ENTER' http://ph-3f9a.local/api/control`  
 
-They used to go to `/`, which now only serves the status page: a client that
+They used to go to `/`, which now only leads to the status page: a client that
 still posts there gets a 404 and nothing is typed. The path is the one
 [Pob](https://github.com/lhypds/pob) uses, so a client of either works with both.  
 
@@ -155,9 +163,11 @@ Web UI
 
 <img width="320" alt="202608050341_pico" src="https://github.com/user-attachments/assets/5c743fc2-034c-4612-ae45-af75616a891c" />
 
-Open the board's address in a browser (e.g. `http://ph-3f9a.local`) for the status
-page, which shows what `/api/status` says and links to the control page. It asks
-again every few seconds while it is in front, which blinks the activity light.
+Open the board's address in a browser (e.g. `http://ph-3f9a.local`). It redirects
+to the status page at the board's IP, `http://<ip>/ph-3f9a`, which is the page's own
+address and can be bookmarked (until the router hands out a new IP). The page shows
+what `/api/status` says and links to the control page. It asks again every few
+seconds while it is in front, which blinks the activity light.
 
 The control page is at `/control` (e.g. `http://ph-3f9a.local/control`), and is what
 the rest of this section describes.
