@@ -1,7 +1,7 @@
 {
 	"info": {
 		"name": "Pico HID",
-		"description": "Remotely control a machine's keyboard and mouse through a Raspberry Pi Pico W running the Pico HID server.\n\nAll requests are `POST` with a raw `text/plain` body sent to the board on port 80. The board reads the whole body and dispatches on the first matching prefix: `keycode=`, `typing=`, `automove=`, or `mouse=`. Every request returns `200 OK` with the body `OK`.\n\n## Setup\n\n1. Find the board's address (its IP from `ip.txt` or its `.local` mDNS name — see the project README).\n2. Set the collection variable `baseUrl` to that address, e.g. `http://192.168.1.42` or `http://ph-3f9a.local`.",
+		"description": "Remotely control a machine's keyboard and mouse through a Raspberry Pi Pico W running the Pico HID server.\n\nCommands are `POST`ed to `/api/control` with a raw `text/plain` body, on port 80. The board reads the whole body and dispatches on the first matching prefix: `keycode=`, `typing=`, `consumer=`, `automove=`, or `mouse=`. Every command returns `200 OK` with the body `OK`. `GET /api/status` answers the board's state as JSON.\n\n## Setup\n\n1. Find the board's address (its IP from `ip.txt` or its `.local` mDNS name — see the project README).\n2. Set the collection variable `baseUrl` to that address, e.g. `http://192.168.1.42` or `http://ph-3f9a.local`.",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
@@ -30,12 +30,13 @@
 							"raw": "keycode=ENTER"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Trigger a single key press. Supported keycodes: A-Z / a-z, 0-9 and their shifted symbols (! @ # $ % ^ & * ( )), UP DOWN LEFT RIGHT, F1-F12, TAB, ENTER, SPACE."
@@ -56,12 +57,13 @@
 							"raw": "keycode=TAB,ENTER"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Trigger several keys in sequence, separated by commas. Each key is pressed and released before the next. Example: `keycode=TAB,ENTER` presses Tab then Enter."
@@ -82,12 +84,13 @@
 							"raw": "typing=Hello, world!"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Type a full string using the US keyboard layout. Everything after `typing=` is sent verbatim."
@@ -113,12 +116,13 @@
 							"raw": "mouse=CLICK(0,0)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move by the given relative offset (x,y) then left-click. Use `CLICK(0,0)` to click at the current position."
@@ -139,12 +143,13 @@
 							"raw": "mouse=RIGHT_CLICK(0,0)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move by the given relative offset (x,y) then right-click."
@@ -165,12 +170,13 @@
 							"raw": "mouse=DOUBLE_CLICK(0,0)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move by the given relative offset (x,y) then left double-click."
@@ -191,12 +197,13 @@
 							"raw": "mouse=MOVE(100,50)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move the cursor by the relative offset (x,y). Coordinates are relative to the current position and may be negative."
@@ -217,12 +224,13 @@
 							"raw": "mouse=PRESS(0,0)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move by the given relative offset (x,y) then hold the left button down. It stays held until a RELEASE; MOVEs sent in between drag with the button held."
@@ -243,12 +251,13 @@
 							"raw": "mouse=RELEASE(0,0)"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Move by the given relative offset (x,y) then let the left button go, ending a drag started with PRESS."
@@ -274,12 +283,13 @@
 							"raw": "automove=START"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Start the periodic mouse jiggle (runs every MOUSE_MOVE_INTERVAL seconds). Enabled by default on boot."
@@ -300,18 +310,37 @@
 							"raw": "automove=STOP"
 						},
 						"url": {
-							"raw": "{{baseUrl}}/",
+							"raw": "{{baseUrl}}/api/control",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								""
+								"api",
+								"control"
 							]
 						},
 						"description": "Stop the periodic mouse jiggle."
 					}
 				}
 			]
+		},
+		{
+			"name": "Status",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/api/status",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"api",
+						"status"
+					]
+				},
+				"description": "The board's state as JSON: id, address, WiFi signal, USB, uptime, commands run and auto movement."
+			}
 		}
 	]
 }

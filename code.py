@@ -1,4 +1,5 @@
 import time
+import json
 import board
 import digitalio
 import usb_hid
@@ -308,12 +309,24 @@ auto_move_enabled = str(
 print(f"Auto movement: {'enabled' if auto_move_enabled else 'disabled'}")
 print(f"Interval: {mouse_move_interval}s")
 
-# Static files for the browser UI, served on GET. One self-contained page —
-# CSS and JS inlined — so loading it costs one request instead of one per asset.
+# What a person opens sits at the top, what a program calls sits under /api:
+#
+#   GET  /             the status page
+#   GET  /control      drive the target: text field, keyboard mirror, trackpad
+#   GET  /api/status   the board's state, as JSON
+#   POST /api/control  one command: typing, keycode, consumer, mouse, automove
+#
+# Each page is one self-contained file — CSS and JS inlined — so loading it
+# costs one request instead of one per asset.
 STATIC_FILES = {
     "/": ("public/index.html", "text/html"),
-    "/index.html": ("public/index.html", "text/html"),
+    "/control": ("public/control.html", "text/html"),
 }
+CONTROL_PATH = "/api/control"
+STATUS_PATH = "/api/status"
+
+started_at = time.monotonic()
+command_count = 0  # commands run since boot, for the status page
 
 
 def send_all(sock, data):
@@ -375,7 +388,7 @@ def send_response(sock, status, content_type, body):
 
 
 def serve_static(sock, path):
-    entry = STATIC_FILES.get(path.split("?")[0])
+    entry = STATIC_FILES.get(path)
     if entry is None:
         send_response(sock, "404 Not Found", "text/plain", "Not Found")
         return
@@ -389,6 +402,29 @@ def serve_static(sock, path):
         send_response(
             sock, "500 Internal Server Error", "text/plain", "Internal Server Error"
         )
+
+
+def send_status(sock):
+    """The board's state as JSON. "device" is what a network scan looks for."""
+    try:
+        rssi = wifi.radio.ap_info.rssi
+    except Exception:  # ap_info is None for a moment while reconnecting
+        rssi = None
+    status = {
+        "device": "pico-hid",
+        "id": board_id,
+        "hostname": f"{board_id}.local",
+        "ip": str(wifi.radio.ipv4_address),
+        "ssid": wifi_ssid,
+        "rssi": rssi,
+        "usb": supervisor.runtime.usb_connected,
+        "uptime": int(time.monotonic() - started_at),
+        "commands": command_count,
+        "automove": auto_move_enabled,
+        "automove_interval": mouse_move_interval,
+        "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
+    }
+    send_response(sock, "200 OK", "application/json", json.dumps(status))
 
 
 # Seq token of the most recently executed command. The web UI retries a
@@ -418,12 +454,32 @@ while True:
         request_parts = request_line.split(" ")
         method = request_parts[0] if request_parts else ""
         path = request_parts[1] if len(request_parts) > 1 else "/"
+        # A page is the same page with a query or a slash after it.
+        path = path.split("?")[0].rstrip("/") or "/"
         body = request_str.split("\r\n\r\n", 1)[1] if "\r\n\r\n" in request_str else ""
 
         print(f"{method} {path}{' ' + body if body else ''} from {client_address[0]}")
 
-        if method == "GET":
+        if not request_str:
+            pass  # closed without asking for anything; nobody to answer
+        elif method == "GET" and path == STATUS_PATH:
+            send_status(client_socket)
+        elif method == "GET" and path != CONTROL_PATH:
             serve_static(client_socket, path)
+        elif method != "POST":
+            send_response(
+                client_socket,
+                "405 Method Not Allowed",
+                "text/plain",
+                "Method Not Allowed",
+            )
+        elif path != CONTROL_PATH:
+            send_response(
+                client_socket,
+                "404 Not Found",
+                "text/plain",
+                "Not Found - POST commands to /api/control",
+            )
         else:
             # Reply before running the command: HID actions are slow on
             # purpose and the caller doesn't need a result, so answering
@@ -442,6 +498,9 @@ while True:
                 body = parts[1] if len(parts) > 1 else ""
                 duplicate = seq == last_seq
                 last_seq = seq
+
+            if not duplicate:
+                command_count += 1
 
             if duplicate:
                 print(f"Duplicate command (seq {last_seq}), skipping")

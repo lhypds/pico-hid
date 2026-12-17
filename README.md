@@ -48,7 +48,30 @@ board is receiving anything without opening the console.
 API Interface
 -------------
 
-Send POST request to the board (port 80 by default).  
+What a person opens sits at the top, and what a program calls sits under `/api`
+(port 80):  
+
+| | Path | |
+|------|------|------|
+| `GET` | `/` | The status page |
+| `GET` | `/control` | The control page: text field, keyboard mirror, trackpad |
+| `GET` | `/api/status` | The board's state, as JSON |
+| `POST` | `/api/control` | One command |
+
+Commands are POSTed to `/api/control`, one per request, as raw text:  
+`curl -d 'keycode=ENTER' http://ph-3f9a.local/api/control`  
+
+They used to go to `/`, which now only serves the status page: a client that
+still posts there gets a 404 and nothing is typed. The path is the one
+[Pob](https://github.com/lhypds/pob) uses, so a client of either works with both.  
+
+* Status  
+
+`GET /api/status` answers with the board's id and address, WiFi network and
+signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
+started (`uptime`), commands run, and whether auto movement is on. `"device":
+"pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
+button — tells one from anything else that answers on port 80.  
 
 * Keyboard  
 
@@ -132,9 +155,15 @@ Web UI
 
 <img width="320" alt="202608050341_pico" src="https://github.com/user-attachments/assets/5c743fc2-034c-4612-ae45-af75616a891c" />
 
-Open the board's address in a browser (e.g. `http://ph-3f9a.local`). The page is
-`public/index.html` — one self-contained file, no build step, CSS and JS inlined so
-the board serves it in a single request.
+Open the board's address in a browser (e.g. `http://ph-3f9a.local`) for the status
+page, which shows what `/api/status` says and links to the control page. It asks
+again every few seconds while it is in front, which blinks the activity light.
+
+The control page is at `/control` (e.g. `http://ph-3f9a.local/control`), and is what
+the rest of this section describes.
+
+Each page is one self-contained file — `public/index.html` and `public/control.html`
+— with no build step, CSS and JS inlined so the board serves it in a single request.
 
 The two buttons right of the text field pick the mode; the filled one is live.
 
@@ -302,7 +331,8 @@ It is a Go module of its own, separate from the desktop app. To use it,
 `go mod init pico-hid`  
 `go get github.com/joho/godotenv`  
 
-Copy `.env.example` to `.env` and add the server URL as,  
-`PICO_HID_SERVER_URL=your_server_url`  
+Copy `.env.example` to `.env` and add the board's address as,  
+`PICO_HID_SERVER_URL=http://ph-3f9a.local`  
+Commands are sent to `/api/control` under it.  
 
 Run it with `go run client_example.go`.  

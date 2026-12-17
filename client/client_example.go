@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -20,7 +21,8 @@ func loadEnv() {
 }
 
 func sendRequest(text string) {
-	picoHIDServerURL := os.Getenv("PICO_HID_SERVER_URL")
+	// The board's address; commands go to /api/control under it.
+	picoHIDServerURL := strings.TrimRight(os.Getenv("PICO_HID_SERVER_URL"), "/") + "/api/control"
 	fmt.Println("Sending request: `" + text + "`")
 
 	resp, err := http.Post(picoHIDServerURL, "text/plain", bytes.NewBufferString(text))

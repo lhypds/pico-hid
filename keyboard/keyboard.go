@@ -45,7 +45,7 @@ import (
 // a key down, so overlapping requests get refused — which shows up as dropped
 // keystrokes. Everything therefore funnels through a single worker that sends
 // one command at a time with a gap in between, exactly like the queue in
-// public/index.html. The two clients speak the same protocol, including the
+// public/control.html. The two clients speak the same protocol, including the
 // seq de-duplication token.
 // ---------------------------------------------------------------------------
 
@@ -75,6 +75,8 @@ const (
 	// An id is always this long: code.py builds it from two bytes of the CPU id
 	// as lowercase hex.
 	boardIDLength = 4
+	// Where the board takes commands.
+	controlPath = "/api/control"
 )
 
 // boardURL is the address of the board with this id, or "" if there isn't one
@@ -428,7 +430,8 @@ func (s *sender) post(body string) error {
 
 // normalizeURL turns what someone is likely to have to hand — "ph-3f9a.local",
 // "192.168.1.20", "http://board/" — into an address the board answers on.
-// Commands are POSTed to "/", the same endpoint the web UI uses.
+// Commands are POSTed to /api/control, the same endpoint the web UI uses, so a
+// page's address copied out of a browser lands there too.
 func normalizeURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -441,10 +444,7 @@ func normalizeURL(raw string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	if u.Path == "" {
-		u.Path = "/"
-	}
-	return u.String()
+	return u.Scheme + "://" + u.Host + controlPath
 }
 
 // ---------------------------------------------------------------------------
@@ -1244,7 +1244,7 @@ func (r *keyboardPanelRenderer) Destroy()                     {}
 // ---------------------------------------------------------------------------
 // Trackpad
 //
-// The gestures are the web UI's, from public/index.html: dragging moves the
+// The gestures are the web UI's, from public/control.html: dragging moves the
 // pointer, click, right-click and double-click do the obvious thing, and the
 // wheel scrolls the target machine. Click and then press again straight away to
 // drag on the target itself — the second press grabs and holds the button, so
