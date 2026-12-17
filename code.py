@@ -400,6 +400,40 @@ def drag(dx, dy, extra):
     mouse.release(Mouse.LEFT_BUTTON)
 
 
+# A recorded drag replayed whole: drag=x,y,t;x,y,t;… — points on the screen,
+# each with the milliseconds since the first, the same command Pob's own
+# server takes. The button goes down at the first point and comes up at the
+# last, and every point in between is reached at its own time. Sent instead
+# as a MOVE_TO a point, a drag is as many requests as it has points, more than
+# the board answers in time; one that fails then leaves the drag where it got
+# to. Needs absolute positioning, like MOVE_TO; at most a minute long.
+DRAG_PATH_MAX_MS = 60000
+
+
+def drag_path(text):
+    points = []
+    for part in text.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        x, y, t = (int(n) for n in part.split(","))
+        points.append((x, y, t))
+    if len(points) < 2:
+        print("drag= needs at least two points")
+        return
+    first = points[0][2]
+    move_absolute(points[0][0], points[0][1])
+    mouse.press(Mouse.LEFT_BUTTON)
+    started = time.monotonic()
+    for x, y, t in points[1:]:
+        due = max(0, min(t - first, DRAG_PATH_MAX_MS)) / 1000
+        wait = due - (time.monotonic() - started)
+        if wait > 0:
+            time.sleep(wait)
+        move_absolute(x, y)
+    mouse.release(Mouse.LEFT_BUTTON)
+
+
 def drag_to(x, y, extra):
     """DRAG_TO(x,y,hold,stay): to a point on the screen, from wherever the
     cursor is. It glides from where the last MOVE_TO left it; after a relative
@@ -602,6 +636,9 @@ def send_status(sock):
         # Takes DRAG and DRAG_TO, with a hold and a stay: Pob asks before
         # sending one, and drags older firmware a command at a time.
         "drag": True,
+        # Takes drag=x,y,t;… — a whole recorded path — when positioning
+        # absolutely.
+        "drag_path": True,
         "screen": [screen_width, screen_height] if absolute_mouse else None,
         "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
     }
@@ -724,6 +761,16 @@ while True:
                     print("Auto mouse movement stopped")
                 else:
                     print(f"Invalid automove command: {command}")
+
+            elif body.startswith("drag="):
+                if absolute_mouse:
+                    try:
+                        drag_path(body.split("=", 1)[1])
+                    except ValueError:
+                        print("Invalid drag path")
+                        mouse.release(Mouse.LEFT_BUTTON)
+                else:
+                    print("drag= needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
 
             elif body.startswith("mouse="):
                 action, x, y, extra = parse_mouse(body.split("=", 1)[1].strip())

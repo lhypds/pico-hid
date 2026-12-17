@@ -79,7 +79,7 @@ still posts there gets a 404 and nothing is typed. The path is the one
 signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
 started (`uptime`), commands run, whether auto movement is on, whether
 absolute mouse positioning is (`mouse_absolute`), and whether it takes `DRAG`
-and `DRAG_TO` (`drag`). `"device":
+and `DRAG_TO` (`drag`) and a whole `drag=` path (`drag_path`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
 button — tells one from anything else that answers on port 80.  
 
@@ -165,6 +165,15 @@ then act wherever it landed, so a click somewhere is two commands:
 the Pob server takes, which makes the board's commands a subset of Pob's.  
 `DRAG_TO(x,y,hold,stay)` drags from the cursor to a point the same way, gliding
 from where the last `MOVE_TO` left it.  
+
+`drag=x,y,t;x,y,t;…` (not under `mouse=`) replays a recorded drag whole: points
+on the screen, each with the milliseconds since the first. The button goes down
+at the first point and comes up at the last, and every point in between is
+reached at its own time — at most a minute. It is the same command the Pob
+server takes, and what Pob sends a board for a drag made on its view page:
+sent a `MOVE_TO` a point, a drag is more requests than the board answers in
+time. A request is read up to 8KB, so a long path has to be thinned to fit.
+`/api/status` has `"drag_path": true` on firmware that takes it.  
 
 It is off unless `settings.toml` has all three of:  
 
