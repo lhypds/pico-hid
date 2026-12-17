@@ -591,6 +591,10 @@ print(f"Interval: {mouse_move_interval}s")
 #   GET  /api/status   the board's state, as JSON
 #   POST /api/control  one command: typing, keycode, consumer, mouse, automove
 #   POST /api/reboot   hard-reset the board, as ./reboot.sh does over USB
+#   POST /api/update/start   begin an update: clear the staging folder
+#   PUT  /api/update/<path>  stage one file (code.py, boot.py, settings.toml,
+#                            public/…, lib/…), the raw bytes as the body
+#   POST /api/update/apply   move the staged files into place and hard-reset
 #
 # /<board_id> is kept so links to the old address (where "/" used to redirect)
 # still work. local_board_scan.sh identifies a board by the id /api/status gives.
@@ -607,6 +611,7 @@ STATIC_FILES = {
 CONTROL_PATH = "/api/control"
 STATUS_PATH = "/api/status"
 REBOOT_PATH = "/api/reboot"
+UPDATE_PATH = "/api/update"
 
 started_at = time.monotonic()
 command_count = 0  # commands run since boot, for the status page
@@ -622,11 +627,16 @@ def send_all(sock, data):
 
 def read_request(sock):
     """Read one full HTTP request: headers plus Content-Length bytes of body.
+    Returns (text, rest, content_length).
 
     A single recv can return just the first TCP segment, and closing the
     socket with unread bytes left turns the close into a RST — the browser
     then reports a network error for a request that actually ran, retries it,
     and a keystroke comes out doubled.
+
+    A PUT (a file for an update) stops at the end of the headers: its body can
+    be far bigger than the 8KB cap, so text is just the headers and rest the
+    part of the body that came in with them, for stage_file to stream on.
     """
     buffer = bytearray(2048)
     request = b""
@@ -654,9 +664,11 @@ def read_request(sock):
                             content_length = int(line[15:].strip())
                         except ValueError:
                             pass
+                if request.startswith(b"PUT "):
+                    return str(request[:body_start], "utf8"), request[body_start:], content_length
         if body_start >= 0 and len(request) - body_start >= content_length:
             break
-    return str(request, "utf8")
+    return str(request, "utf8"), b"", content_length
 
 
 def send_response(sock, status, content_type, body):
@@ -733,6 +745,7 @@ def send_status(sock):
         "reset_reason": reset_reason,
         "watchdog": wdt is not None,
         "reboot": True,  # takes POST /api/reboot
+        "update": True,  # takes /api/update (update.sh over the network)
         "commands": command_count,
         "automove": auto_move_enabled,
         "automove_interval": mouse_move_interval,
@@ -763,6 +776,121 @@ def hard_reset(reason):
     mouse.release_all()
     time.sleep(0.5)  # let a reply leave and the line reach the console
     microcontroller.reset()
+
+
+# Updating over the network: what update.sh does when the board isn't plugged
+# into this machine. Files are staged in UPDATE_DIR first, one PUT each, and
+# only moved into place by /api/update/apply, so an upload that breaks off
+# halfway leaves the running files as they were. boot.py has the filesystem
+# writable from here; a host with the drive mounted sees the new files once
+# the reset that follows remounts it.
+UPDATE_DIR = "/.update"
+UPDATE_FILES = ("code.py", "boot.py", "settings.toml")
+UPDATE_FOLDERS = ("public/", "lib/")
+
+
+def is_dir(path):
+    return os.stat(path)[0] & 0x4000
+
+
+def make_dirs(path):
+    built = ""
+    for part in path.split("/"):
+        if part:
+            built += "/" + part
+            try:
+                os.mkdir(built)
+            except OSError:  # already there
+                pass
+
+
+def remove_tree(path):
+    try:
+        names = os.listdir(path)
+    except OSError:  # not there
+        return
+    for name in names:
+        feed()
+        child = path + "/" + name
+        if is_dir(child):
+            remove_tree(child)
+        else:
+            os.remove(child)
+    os.rmdir(path)
+
+
+def update_target(name):
+    """The file a PUT may stage, from what follows /api/update/ — or None."""
+    parts = name.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    if name in UPDATE_FILES:
+        return name
+    for folder in UPDATE_FOLDERS:
+        if name.startswith(folder):
+            return name
+    return None
+
+
+def stage_file(sock, name, rest, length):
+    """Stream a PUT's body into UPDATE_DIR/name. Written under a .part name
+    and renamed when complete, so a cut-off upload never looks staged."""
+    stat = os.statvfs("/")
+    if length > stat[0] * stat[3] - 4096:  # block size × free blocks, less a margin
+        send_response(sock, "507 Insufficient Storage", "text/plain", "Not enough space on the board")
+        return
+    staged = UPDATE_DIR + "/" + name
+    make_dirs(staged.rsplit("/", 1)[0])
+    part = staged + ".part"
+    received = 0
+    try:
+        with open(part, "wb") as f:
+            if rest:
+                f.write(rest)
+                received = len(rest)
+            view = memoryview(file_buffer)
+            while received < length:
+                feed()
+                n = sock.recv_into(file_buffer, min(len(file_buffer), length - received))
+                if n == 0:
+                    break
+                f.write(view[:n])
+                received += n
+        if received < length:
+            raise OSError(f"got {received} of {length} bytes")
+        try:
+            os.remove(staged)
+        except OSError:
+            pass
+        os.rename(part, staged)
+    except Exception as e:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        print(f"Update: staging {name} failed: {e}")
+        send_response(sock, "500 Internal Server Error", "text/plain", f"Staging {name} failed: {e}")
+        return
+    print(f"Update: staged {name} ({length} bytes)")
+    send_response(sock, "200 OK", "text/plain", f"Staged {name} ({length} bytes)")
+
+
+def apply_staged(src, dest, moved):
+    """Move every file under src to the same place under dest."""
+    for name in os.listdir(src):
+        feed()
+        source = src + "/" + name
+        target = dest + "/" + name
+        if is_dir(source):
+            make_dirs(target)
+            apply_staged(source, target, moved)
+        else:
+            try:
+                os.remove(target)  # FAT's rename won't replace a file
+            except OSError:
+                pass
+            os.rename(source, target)
+            moved.append(target[1:])
 
 
 # Losing the network while running. Every WIFI_CHECK_S the loop asks whether
@@ -886,7 +1014,7 @@ try:
             # read_request() relaxes to 5s once data is actually flowing.
             client_socket.settimeout(0.5)
 
-            request_str = read_request(client_socket)
+            request_str, rest, content_length = read_request(client_socket)
 
             request_line = request_str.split("\r\n", 1)[0]
             request_parts = request_line.split(" ")
@@ -902,6 +1030,17 @@ try:
                 pass  # closed without asking for anything; nobody to answer
             elif method == "GET" and path == STATUS_PATH:
                 send_status(client_socket)
+            elif method == "PUT" and path.startswith(UPDATE_PATH + "/"):
+                name = update_target(path[len(UPDATE_PATH) + 1 :])
+                if name is None:
+                    send_response(
+                        client_socket,
+                        "403 Forbidden",
+                        "text/plain",
+                        "Only code.py, boot.py, settings.toml, public/ and lib/ can be updated",
+                    )
+                else:
+                    stage_file(client_socket, name, rest, content_length)
             elif method == "GET" and path not in (CONTROL_PATH, REBOOT_PATH):
                 serve_static(client_socket, path)
             elif method != "POST":
@@ -918,6 +1057,34 @@ try:
                 client_socket.close()
                 client_socket = None
                 hard_reset(f"Reboot requested by {client_address[0]} -- hard-resetting")
+            elif path == UPDATE_PATH + "/start":
+                remove_tree(UPDATE_DIR)
+                os.mkdir(UPDATE_DIR)
+                print(f"Update: started by {client_address[0]}")
+                send_response(client_socket, "200 OK", "text/plain", "Ready")
+            elif path == UPDATE_PATH + "/apply":
+                moved = []
+                try:
+                    apply_staged(UPDATE_DIR, "", moved)
+                    remove_tree(UPDATE_DIR)
+                except OSError as e:
+                    message = f"Update: applying failed after {len(moved)} files: {e}"
+                    print(message)
+                    write_error_file(message)
+                    send_response(client_socket, "500 Internal Server Error", "text/plain", message)
+                else:
+                    if moved:
+                        summary = "Updated " + ", ".join(moved) + " -- rebooting"
+                        send_response(client_socket, "200 OK", "text/plain", summary)
+                        client_socket.close()
+                        client_socket = None
+                        hard_reset(f"Update: {summary}")
+                    send_response(
+                        client_socket,
+                        "409 Conflict",
+                        "text/plain",
+                        "Nothing staged: POST /api/update/start, then PUT the files",
+                    )
             elif path != CONTROL_PATH:
                 send_response(
                     client_socket,

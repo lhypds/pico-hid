@@ -29,7 +29,9 @@ Setup
 
 2. Run `./setup.sh` to copy `settings.toml.example` to `settings.toml`, then set your WiFi SSID and password in it.  
 
-3. Run `./update.sh` to upload the code to the board.
+3. Run `./update.sh` to upload the code to the board. Once the board is on
+   WiFi, later updates can go over the network, with no cable (see
+   [Updating over the network](#updating-over-the-network)).
 
 4. Run `./reboot.sh` to reboot the board.
 
@@ -92,6 +94,58 @@ Or by hand: `curl -X POST http://ph-3f9a.local/api/reboot`. Like every other
 command, it is open to anyone on the network the board is on.  
 
 
+Updating over the network
+-------------------------
+
+`./update.sh` copies the files onto the CIRCUITPY drive when it is mounted on
+this machine. When it isn't, or when it is given `--net` or boards, it sends
+them over the network instead, and each board reboots onto them. Like
+`./reboot.sh`, it scans the whole local network and lists every board it found,
+but with a checkbox on each: Space ticks one, `a` ticks (or clears) them all,
+Enter updates the ticked ones, q or Esc cancels. It checks that every board
+picked can take an update before touching any, asks once, then uploads to each
+in turn and waits for them all to come back. A board that fails doesn't stop
+the others; the summary at the end names it.  
+
+```
+./update.sh                  # the mounted drive if there is one, else scan and tick boards
+./update.sh --net            # scan and tick boards, even if the drive is mounted
+./update.sh ph-3f9a ph-71c0  # those boards, by id
+./update.sh 192.168.1.50     # that board, by address
+./update.sh --all ph-3f9a    # lib/ too
+./update.sh -y ph-3f9a       # without asking, for scripts
+```
+
+It sends the same files as a copy to the drive: `code.py`, `boot.py`,
+`public/` and `settings.toml`, plus `lib/` with `--all`. Over the network it
+can't check which libraries the board is missing, so pass `--all` after adding
+one. Files that are on the board but no longer here are left as they are.  
+
+The board saves each file to a staging folder (`/.update`) first, and only
+moves them into place once all of them have arrived. If the upload stops
+partway, the files the board is running stay as they were. Before you update
+over the network, check two things, because the board can only be fixed over
+USB if either goes wrong:
+
+* **`settings.toml`.** The local copy goes too. With the wrong WiFi details in
+  it, the board won't come back online.
+* **`code.py`.** If it crashes on start, there is no server left to send a
+  fix to.
+
+The same, by hand:  
+
+```
+curl -X POST http://ph-3f9a.local/api/update/start
+curl -X PUT --data-binary @code.py http://ph-3f9a.local/api/update/code.py
+curl -X PUT --data-binary @public/index.html http://ph-3f9a.local/api/update/public/index.html
+curl -X POST http://ph-3f9a.local/api/update/apply
+```
+
+Only `code.py`, `boot.py`, `settings.toml`, `public/…` and `lib/…` are
+accepted. Like `/api/reboot`, it is open to anyone on the board's network.
+Firmware older than this has no `/api/update`, so update it over USB once.  
+
+
 API Interface
 -------------
 
@@ -105,6 +159,9 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 | `GET` | `/api/status` | The board's state, as JSON |
 | `POST` | `/api/control` | One command |
 | `POST` | `/api/reboot` | Hard-reset the board (see [Watchdog and remote reboot](#watchdog-and-remote-reboot)) |
+| `POST` | `/api/update/start` | Begin an update: clear the staging folder |
+| `PUT` | `/api/update/<path>` | Stage one file (see [Updating over the network](#updating-over-the-network)) |
+| `POST` | `/api/update/apply` | Move the staged files into place and hard-reset |
 
 Commands are POSTed to `/api/control`, one per request, as raw text:  
 `curl -d 'keycode=ENTER' http://ph-3f9a.local/api/control`  
@@ -119,7 +176,7 @@ still posts there gets a 404 and nothing is typed. The path is the one
 signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
 started (`uptime`), why it last came up (`reset_reason`: `WATCHDOG`, `SOFTWARE`,
 `POWER_ON`, …), whether the watchdog is on (`watchdog`) and it takes
-`/api/reboot` (`reboot`), commands run, whether auto movement is on, whether
+`/api/reboot` (`reboot`) and `/api/update` (`update`), commands run, whether auto movement is on, whether
 absolute mouse positioning is (`mouse_absolute`), and whether it takes `DRAG`
 and `DRAG_TO` (`drag`) and a whole `drag=` path (`drag_path`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
