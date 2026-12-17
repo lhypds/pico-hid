@@ -122,7 +122,37 @@ print("Connecting to WiFi: " + wifi_ssid + "...")
 is_fresh_boot = supervisor.runtime.run_reason is supervisor.RunReason.STARTUP
 max_attempts = 5 if is_fresh_boot else 1
 
+# The STARTUP run alone can't stop a loop: the host writes to the drive as
+# soon as it mounts it after the reset, auto-reload interrupts the STARTUP
+# run, and the reload-run fails again. So a flag in NVM (which survives
+# microcontroller.reset()) remembers that the last run already hard-reset
+# for this, and allows it only once until WiFi connects again.
+RESET_FLAG_INDEX = 0
+RESET_FLAG = 0xA5
+
+
+def wifi_reset_flag():
+    try:
+        return microcontroller.nvm[RESET_FLAG_INDEX] == RESET_FLAG
+    except Exception:
+        return False
+
+
+def set_wifi_reset_flag(on):
+    try:
+        value = RESET_FLAG if on else 0
+        if microcontroller.nvm[RESET_FLAG_INDEX] != value:
+            microcontroller.nvm[RESET_FLAG_INDEX] = value
+    except Exception:
+        pass
+
+
+# Errors that say the settings are wrong, not that the radio is stuck: a
+# reset can't fix them, so they never trigger one.
+SETTINGS_ERRORS = ("no network", "authentication", "auth fail")
+
 connected = False
+last_error = ""
 for attempt in range(1, max_attempts + 1):
     try:
         wifi.radio.connect(wifi_ssid, wifi_password)
@@ -130,16 +160,26 @@ for attempt in range(1, max_attempts + 1):
         connected = True
         break
     except Exception as e:
+        last_error = str(e)
         print(f"Failed to connect to WiFi (Attempt {attempt}/{max_attempts}): {e}")
         if attempt < max_attempts:
             time.sleep(5)
 
-if not connected:
-    if not is_fresh_boot:
+if connected:
+    set_wifi_reset_flag(False)
+else:
+    settings_problem = any(s in last_error.lower() for s in SETTINGS_ERRORS)
+    if settings_problem:
+        print(
+            f"Check WIFI_SSID / WIFI_PASSWORD in settings.toml ({last_error}). "
+            "The Pico W and Pico 2 W only join 2.4 GHz networks."
+        )
+    elif not is_fresh_boot and not wifi_reset_flag():
         print("WiFi radio wedged by the soft reload -- hard-resetting to recover")
+        set_wifi_reset_flag(True)
         time.sleep(1)  # let the message reach the serial console before USB drops
         microcontroller.reset()
-    message = "Could not connect to WiFi after several attempts."
+    message = f"Could not connect to WiFi: {last_error}"
     print(message)
     write_error_file(message)
     sys.exit(1)
