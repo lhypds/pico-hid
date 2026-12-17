@@ -77,8 +77,9 @@ still posts there gets a 404 and nothing is typed. The path is the one
 
 `GET /api/status` answers with the board's id and address, WiFi network and
 signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
-started (`uptime`), commands run, whether auto movement is on, and whether
-absolute mouse positioning is (`mouse_absolute`). `"device":
+started (`uptime`), commands run, whether auto movement is on, whether
+absolute mouse positioning is (`mouse_absolute`), and whether it takes `DRAG`
+and `DRAG_TO` (`drag`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
 button — tells one from anything else that answers on port 80.  
 
@@ -140,7 +141,20 @@ Mouse event support:
    `MOVE`s sent in between drag with the button held.  
    `DOUBLE_CLICK` sent while the button is held lands as up-down-up,  
    completing the held press into a double-click.  
+5. Drag in one command  
+   `DRAG(dx,dy,hold,stay)` presses where the cursor is, holds the button  
+   down for `hold` milliseconds, glides by `(dx,dy)` in 20 steps over about a  
+   third of a second, rests there for `stay` milliseconds, and lets go.  
+   `hold` and `stay` may be left off: 200 and 0. Each is at most 10000.  
+   `DRAG_TO(x,y,hold,stay)` is the same to a point on the screen (see below).  
 Note: the `x` and `y` is relative coordinate.  
+
+The hold is what an app tells a drag from a click by. One that takes the drag
+over itself — Chrome's tab strip, which is its titlebar, and drag-and-drop in a
+web page — misses a drag that moved off before it decided. Sent as `PRESS`,
+`MOVE`, `RELEASE`, the wait between them is whatever the network made it; in
+one `DRAG` the board times it. `/api/status` has `"drag": true` on firmware
+that takes it.  
 
 * Mouse, absolute coordinates (optional)
 
@@ -149,6 +163,8 @@ from its top left corner, instead of moving it by an offset. The other actions
 then act wherever it landed, so a click somewhere is two commands:
 `mouse=MOVE_TO(960,540)`, then `mouse=CLICK(0,0)`. This is the same `MOVE_TO`
 the Pob server takes, which makes the board's commands a subset of Pob's.  
+`DRAG_TO(x,y,hold,stay)` drags from the cursor to a point the same way, gliding
+from where the last `MOVE_TO` left it.  
 
 It is off unless `settings.toml` has all three of:  
 

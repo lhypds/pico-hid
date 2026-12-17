@@ -289,6 +289,60 @@
 						},
 						"description": "Move by the given relative offset (x,y) then let the left button go, ending a drag started with PRESS."
 					}
+				},
+				{
+					"name": "Drag (hold and stay)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "text/plain"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "mouse=DRAG(300,0,200,0)"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/control",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"control"
+							]
+						},
+						"description": "Press where the cursor is, hold the button 200 ms, glide 300 px right in 20 steps, rest 0 ms, and let go. hold and stay (milliseconds, 0–10000) may be left off: 200 and 0. Firmware that takes it has \"drag\": true in /api/status."
+					}
+				},
+				{
+					"name": "Drag to (absolute)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "text/plain"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "mouse=DRAG_TO(960,540,200,0)"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/control",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"control"
+							]
+						},
+						"description": "DRAG to a point on the screen, gliding from where the last MOVE_TO left the cursor. Needs absolute positioning, like MOVE_TO."
+					}
 				}
 			]
 		},

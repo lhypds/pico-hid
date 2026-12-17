@@ -284,13 +284,52 @@ def press_chord(chord):
 
 
 def parse_mouse(action_str):
-    """Split "MOVE(3,-4)" into ("MOVE", 3, -4); (None, 0, 0) if malformed."""
+    """Split "MOVE(3,-4)" into ("MOVE", 3, -4, []) and "DRAG(3,-4,200,0)" into
+    ("DRAG", 3, -4, [200, 0]); (None, 0, 0, []) if malformed."""
     try:
         action, rest = action_str.split("(", 1)
-        x_str, y_str = rest.strip(") ").split(",", 1)
-        return action.strip(), int(x_str), int(y_str)
+        numbers = [int(n) for n in rest.strip(") ").split(",")]
+        if len(numbers) < 2:
+            return None, 0, 0, []
+        return action.strip(), numbers[0], numbers[1], numbers[2:]
     except ValueError:
-        return None, 0, 0
+        return None, 0, 0, []
+
+
+# A drag the board plays out whole: DRAG(dx,dy,hold,stay) and
+# DRAG_TO(x,y,hold,stay). It presses where the cursor is, holds the button
+# down for hold milliseconds before setting off, glides to the end in
+# DRAG_STEPS moves DRAG_STEP_S apart — the way Pob's own shells drag — rests
+# there for stay milliseconds, and lets go. hold and stay may be left off.
+#
+# The hold is what an app tells a drag from a click by. One that takes the drag
+# over itself — Chrome's tab strip, which is its titlebar, a web page's
+# drag-and-drop — misses a drag that moved off before it decided; sent as
+# PRESS, MOVE, RELEASE over the network, the wait between them is whatever the
+# network made it. Here it is exact.
+DRAG_HOLD_MS = 200
+DRAG_STAY_MS = 0
+DRAG_MAX_WAIT_MS = 10000
+DRAG_STEPS = 20
+DRAG_STEP_S = 0.016
+
+
+def drag_times(extra):
+    """hold and stay in seconds, from the numbers after x and y."""
+    hold = extra[0] if len(extra) > 0 else DRAG_HOLD_MS
+    stay = extra[1] if len(extra) > 1 else DRAG_STAY_MS
+    clamp = lambda ms: max(0, min(ms, DRAG_MAX_WAIT_MS)) / 1000
+    return clamp(hold), clamp(stay)
+
+
+def move_relative(dx, dy):
+    """A relative move of any size: a HID report carries at most 127 a way."""
+    while dx or dy:
+        sx = max(-127, min(127, dx))
+        sy = max(-127, min(127, dy))
+        mouse.move(sx, sy)
+        dx -= sx
+        dy -= sy
 
 
 # Absolute positioning: MOVE_TO(x,y), through the extra pointer boot.py
@@ -322,7 +361,16 @@ def scale_absolute(value, size):
     return (2 * value + 1) * ABSOLUTE_RANGE // (2 * size)
 
 
+# Where the last MOVE_TO put the cursor, in screen pixels, for DRAG_TO to glide
+# from; None once a relative move has taken it somewhere unknown.
+absolute_at = None
+
+
 def move_absolute(x, y):
+    global absolute_at
+    x = min(screen_width - 1, max(0, x))
+    y = min(screen_height - 1, max(0, y))
+    absolute_at = (x, y)
     x = scale_absolute(x, screen_width)
     y = scale_absolute(y, screen_height)
     # Hosts may drop a report that repeats the last position, even when
@@ -332,6 +380,45 @@ def move_absolute(x, y):
         absolute_mouse.send_report(
             bytes((0, px & 0xFF, px >> 8, py & 0xFF, py >> 8))
         )
+
+
+def drag(dx, dy, extra):
+    """DRAG(dx,dy,hold,stay): by an offset, from wherever the cursor is."""
+    hold, stay = drag_times(extra)
+    mouse.press(Mouse.LEFT_BUTTON)
+    time.sleep(hold)
+    # Each step goes to its share of the whole, rounded, so the steps add up
+    # to exactly (dx, dy) however it divides.
+    done_x = done_y = 0
+    for i in range(1, DRAG_STEPS + 1):
+        to_x = round(dx * i / DRAG_STEPS)
+        to_y = round(dy * i / DRAG_STEPS)
+        move_relative(to_x - done_x, to_y - done_y)
+        done_x, done_y = to_x, to_y
+        time.sleep(DRAG_STEP_S)
+    time.sleep(stay)
+    mouse.release(Mouse.LEFT_BUTTON)
+
+
+def drag_to(x, y, extra):
+    """DRAG_TO(x,y,hold,stay): to a point on the screen, from wherever the
+    cursor is. It glides from where the last MOVE_TO left it; after a relative
+    move that is unknown, and it goes there in one."""
+    hold, stay = drag_times(extra)
+    start = absolute_at
+    mouse.press(Mouse.LEFT_BUTTON)
+    time.sleep(hold)
+    if start is None:
+        move_absolute(x, y)
+    else:
+        for i in range(1, DRAG_STEPS + 1):
+            move_absolute(
+                start[0] + round((x - start[0]) * i / DRAG_STEPS),
+                start[1] + round((y - start[1]) * i / DRAG_STEPS),
+            )
+            time.sleep(DRAG_STEP_S)
+    time.sleep(stay)
+    mouse.release(Mouse.LEFT_BUTTON)
 
 
 # Periodic mouse jiggle. Interval defaults to 30s when MOUSE_MOVE_INTERVAL is
@@ -512,6 +599,9 @@ def send_status(sock):
         "automove": auto_move_enabled,
         "automove_interval": mouse_move_interval,
         "mouse_absolute": absolute_mouse is not None,
+        # Takes DRAG and DRAG_TO, with a hold and a stay: Pob asks before
+        # sending one, and drags older firmware a command at a time.
+        "drag": True,
         "screen": [screen_width, screen_height] if absolute_mouse else None,
         "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
     }
@@ -636,8 +726,12 @@ while True:
                     print(f"Invalid automove command: {command}")
 
             elif body.startswith("mouse="):
-                action, x, y = parse_mouse(body.split("=", 1)[1].strip())
-                print(f"Mouse event: {action} ({x},{y})")
+                action, x, y, extra = parse_mouse(body.split("=", 1)[1].strip())
+                print(f"Mouse event: {action} ({x},{y}){' ' + str(extra) if extra else ''}")
+                # A relative move leaves the cursor somewhere MOVE_TO did not
+                # put it, so DRAG_TO no longer knows where it starts from.
+                if action not in ("MOVE_TO", "DRAG_TO", "SCROLL") and (x or y):
+                    absolute_at = None
                 # The pre-click sleep lets the host settle after a real move;
                 # clicking in place (0,0) — all the web UI ever sends — skips
                 # it, so a click lands the moment the command arrives.
@@ -684,6 +778,13 @@ while True:
                 elif action == "RELEASE":
                     mouse.move(x, y)
                     mouse.release(Mouse.LEFT_BUTTON)
+                elif action == "DRAG":
+                    drag(x, y, extra)
+                elif action == "DRAG_TO":
+                    if absolute_mouse:
+                        drag_to(x, y, extra)
+                    else:
+                        print("DRAG_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
                 elif action == "SCROLL":
                     # Wheel notches in y; positive scrolls up. Coalesced
                     # client-side like MOVE, so no trailing sleep either.
