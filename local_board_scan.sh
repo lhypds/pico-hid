@@ -8,9 +8,9 @@
 #   ./local_board_scan.sh --once       scan once, print the list, exit
 #   INTERVAL=30 ./local_board_scan.sh  wait 30s between scans (default 10)
 #
-# A board answers GET / with a redirect to http://<ip>/ph-xxxx; that is what
-# identifies it. Older firmware that serves the page at / directly is spotted
-# by the page's <title>.
+# A board is identified by the id GET /api/status gives. Older firmware that
+# redirects / to http://<ip>/ph-xxxx is spotted by that redirect, and older
+# still, with no /api/status, by the page's <title>.
 set -euo pipefail
 
 ONCE=0
@@ -19,7 +19,7 @@ for arg in "$@"; do
     case "$arg" in
     --once) ONCE=1 ;;
     -h | --help)
-        sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) PREFIX="$arg" ;;
@@ -49,12 +49,17 @@ if ! [[ "$PREFIX" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
 fi
 
 probe() {
-    local ip="$1" out code location
+    local ip="$1" out code location status
     out=$(curl -s -o /dev/null --connect-timeout 1 --max-time 3 \
         -w '%{http_code} %{redirect_url}' "http://$ip/" 2>/dev/null) || return 0
     code="${out%% *}"
     location="${out#* }"
-    if [ "$code" = "302" ] && [[ "$location" =~ /(ph-[0-9a-f]{4})$ ]]; then
+    if [ "$code" = "200" ]; then
+        status=$(curl -s --max-time 3 "http://$ip/api/status" 2>/dev/null || true)
+    fi
+    if [ "$code" = "200" ] && [[ "$status" =~ \"id\":\ *\"(ph-[0-9a-f]{4})\" ]]; then
+        echo "$ip ${BASH_REMATCH[1]} http://$ip/"
+    elif [ "$code" = "302" ] && [[ "$location" =~ /(ph-[0-9a-f]{4})$ ]]; then
         echo "$ip ${BASH_REMATCH[1]} $location"
     elif [ "$code" = "200" ] &&
         curl -s --max-time 3 "http://$ip/" 2>/dev/null | grep -q '<title>pico-hid</title>'; then

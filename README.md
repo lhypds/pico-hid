@@ -60,8 +60,7 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 
 | | Path | |
 |------|------|------|
-| `GET` | `/` | Redirects to the status page, by IP |
-| `GET` | `/ph-3f9a` (the board's id) | The status page |
+| `GET` | `/` | The status page (also at `/ph-3f9a`, the board's id) |
 | `GET` | `/control` | The control page: text field, keyboard mirror, trackpad |
 | `GET` | `/api/status` | The board's state, as JSON |
 | `POST` | `/api/control` | One command |
@@ -222,10 +221,8 @@ Web UI
 
 <img width="320" alt="202608050341_pico" src="https://github.com/user-attachments/assets/5c743fc2-034c-4612-ae45-af75616a891c" />
 
-Open the board's address in a browser (e.g. `http://ph-3f9a.local`). It redirects
-to the status page at the board's IP, `http://<ip>/ph-3f9a`, which is the page's own
-address and can be bookmarked (until the router hands out a new IP). The page shows
-what `/api/status` says and links to the control page. It asks again every few
+Open the board's address in a browser (e.g. `http://ph-3f9a.local` or
+`http://<ip>/`) to get the status page. It shows what `/api/status` says and links to the control page. It asks again every few
 seconds while it is in front, which blinks the activity light.
 
 The control page is at `/control` (e.g. `http://ph-3f9a.local/control`), and is what

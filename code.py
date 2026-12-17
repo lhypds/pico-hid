@@ -513,24 +513,21 @@ print(f"Interval: {mouse_move_interval}s")
 
 # What a person opens sits at the top, what a program calls sits under /api:
 #
-#   GET  /             redirects to the status page
-#   GET  /<board_id>   the status page
+#   GET  /             the status page (also at /index.html and /<board_id>)
 #   GET  /control      drive the target: text field, keyboard mirror, trackpad
 #   GET  /api/status   the board's state, as JSON
 #   POST /api/control  one command: typing, keycode, consumer, mouse, automove
 #
-# "/" and "/index.html" redirect by IP — opening http://<board_id>.local/ lands
-# on http://<ip>/<board_id>, so the slow .local lookup isn't repeated for every
-# request the pages send. local_board_scan.sh identifies a board by that redirect.
+# /<board_id> is kept so links to the old address (where "/" used to redirect)
+# still work. local_board_scan.sh identifies a board by the id /api/status gives.
 #
 # Each page is one self-contained file — CSS and JS inlined — so loading it
 # costs one request instead of one per asset.
-HOME_PATH = f"/{board_id}"
-HOME_URL = f"http://{ip_address}{HOME_PATH}"
-REDIRECT_PATHS = ("/", "/index.html")
-print(f"Home page: {HOME_URL}")
+print(f"Home page: http://{ip_address}/")
 STATIC_FILES = {
-    HOME_PATH: ("public/index.html", "text/html"),
+    "/": ("public/index.html", "text/html"),
+    "/index.html": ("public/index.html", "text/html"),
+    f"/{board_id}": ("public/index.html", "text/html"),
     "/control": ("public/control.html", "text/html"),
 }
 CONTROL_PATH = "/api/control"
@@ -598,25 +595,11 @@ def send_response(sock, status, content_type, body):
     send_all(sock, headers.encode("utf8") + body)
 
 
-def send_redirect(sock, location):
-    headers = (
-        "HTTP/1.1 302 Found\r\n"
-        f"Location: {location}\r\n"
-        "Content-Length: 0\r\n"
-        "Connection: close\r\n"
-        "\r\n"
-    )
-    send_all(sock, headers.encode("utf8"))
-
-
 # Allocated once at startup, while the heap is still unfragmented.
 file_buffer = bytearray(1024)
 
 
 def serve_static(sock, path):
-    if path in REDIRECT_PATHS:
-        send_redirect(sock, HOME_URL)
-        return
     entry = STATIC_FILES.get(path)
     if entry is None:
         send_response(sock, "404 Not Found", "text/plain", "Not Found")
