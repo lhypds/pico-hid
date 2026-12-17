@@ -29,7 +29,7 @@ Setup
 
 2. Run `./setup.sh` to copy `settings.toml.example` to `settings.toml`, then set your WiFi SSID and password in it.  
 
-3. Run `./upload.sh` to upload the code to the board.
+3. Run `./update.sh` to upload the code to the board.
 
 4. Run `./reboot.sh` to reboot the board.
 
@@ -233,7 +233,7 @@ the screen are moved to its edge. The relative commands above, and the
 trackpads that use them, work as before.  
 
 The setting adds a USB device, which happens in `boot.py`. To turn it on, run
-`./upload.sh` (it always uploads `boot.py`) and then `./reboot.sh`, or unplug
+`./update.sh` (it always uploads `boot.py`) and then `./reboot.sh`, or unplug
 and replug the board: `boot.py` only runs at power-up, so saving files alone
 isn't enough. `/api/status` says whether it is on (`mouse_absolute`) and for
 which `screen`. While it is off, `MOVE_TO` does nothing, though the board still

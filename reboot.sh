@@ -198,7 +198,7 @@ reboot_over_network() {
     code="${reply##*$'\n'}"
     body="${reply%$'\n'*}"
     if [ "$code" = "404" ]; then
-        echo "$id has firmware from before /api/reboot: run ./upload.sh with it plugged in first." >&2
+        echo "$id has firmware from before /api/reboot: run ./update.sh with it plugged in first." >&2
         exit 1
     fi
     if [ "$code" != "200" ]; then
