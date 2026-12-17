@@ -144,22 +144,31 @@ Note: the `x` and `y` is relative coordinate.
 
 * Mouse, absolute coordinates (optional)
 
-Set `MOUSE_ABSOLUTE=1` in `settings.toml` to also have commands that take a
-position on the screen, measured from its top left corner:  
-`MOVE_TO(x,y)`, `CLICK_AT(x,y)`, `RIGHT_CLICK_AT(x,y)`, `DOUBLE_CLICK_AT(x,y)`,
-`PRESS_AT(x,y)`, `RELEASE_AT(x,y)`  
-For example, `mouse=CLICK_AT(960,540)`. The relative commands above, and the
-trackpads that use them, work as before.  
+`MOVE_TO(x,y)` puts the cursor at a position on the screen, measured in pixels
+from its top left corner, instead of moving it by an offset. The other actions
+then act wherever it landed, so a click somewhere is two commands:
+`mouse=MOVE_TO(960,540)`, then `mouse=CLICK(0,0)`. This is the same `MOVE_TO`
+the Pob server takes, which makes the board's commands a subset of Pob's.  
 
-Set `SCREEN_WIDTH` and `SCREEN_HEIGHT` to the target machine's screen size to
-give `x` and `y` in its pixels. On a scaled (HiDPI / Retina) display either the
-scaled or the physical size works, as long as `x` and `y` use the same one.
-Without them, `x` and `y` run from 0 to 32767 across the screen. Positions
-outside the screen are moved to its edge.  
+It is off unless `settings.toml` has all three of:  
+
+```toml
+MOUSE_ABSOLUTE=1
+SCREEN_WIDTH=1920    # the target machine's screen size
+SCREEN_HEIGHT=1080
+```
+
+The screen size is required: without it `MOVE_TO` stays off and `error.txt`
+says why. On a scaled (HiDPI / Retina) display either the scaled or the
+physical size works, as long as `x` and `y` use the same one; when Pob drives
+the board, it must be the size Pob's **Screen** is set to. Positions outside
+the screen are moved to its edge. The relative commands above, and the
+trackpads that use them, work as before.  
 
 The setting adds a USB device, which happens in `boot.py`. To turn it on, run
 `./upload.sh --all` (a plain `./upload.sh` doesn't update `boot.py`) and then
-`./reboot.sh`. While it is off these commands do nothing, though the board still
+`./reboot.sh`. `/api/status` says whether it is on (`mouse_absolute`) and for
+which `screen`. While it is off, `MOVE_TO` does nothing, though the board still
 answers `OK`; the serial console says why.  
 
 With several monitors, the target's OS decides whether the range covers the main

@@ -293,25 +293,27 @@ def parse_mouse(action_str):
         return None, 0, 0
 
 
-# Absolute positioning, through the extra pointer boot.py declares when
-# MOUSE_ABSOLUTE is on; None when it is off. Each command moves to a point on
-# the screen, then does what its relative counterpart does in place.
+# Absolute positioning: MOVE_TO(x,y), through the extra pointer boot.py
+# declares when MOUSE_ABSOLUTE is on. x and y are pixels of the target's screen,
+# so its size has to be given; without it MOVE_TO stays off. absolute_mouse is
+# None whenever it is off.
 ABSOLUTE_RANGE = 32768
-ABSOLUTE_ACTIONS = {
-    "MOVE_TO": "MOVE",
-    "CLICK_AT": "CLICK",
-    "RIGHT_CLICK_AT": "RIGHT_CLICK",
-    "DOUBLE_CLICK_AT": "DOUBLE_CLICK",
-    "PRESS_AT": "PRESS",
-    "RELEASE_AT": "RELEASE",
-}
-screen_width = int(os.getenv("SCREEN_WIDTH") or ABSOLUTE_RANGE)
-screen_height = int(os.getenv("SCREEN_HEIGHT") or ABSOLUTE_RANGE)
+screen_width = int(os.getenv("SCREEN_WIDTH") or 0)
+screen_height = int(os.getenv("SCREEN_HEIGHT") or 0)
 # boot.py lists it after the standard mouse, so it is the second device that
 # calls itself a mouse.
 pointers = [d for d in usb_hid.devices if d.usage_page == 0x01 and d.usage == 0x02]
 absolute_mouse = pointers[1] if len(pointers) > 1 else None
-print(f"Absolute mouse: {'enabled' if absolute_mouse else 'disabled'}")
+if absolute_mouse and (screen_width <= 0 or screen_height <= 0):
+    absolute_mouse = None
+    write_error_file(
+        "MOUSE_ABSOLUTE=1 needs SCREEN_WIDTH and SCREEN_HEIGHT, the target's "
+        "screen size: MOVE_TO is off until they are set"
+    )
+if absolute_mouse:
+    print(f"Absolute mouse: enabled, screen {screen_width}x{screen_height}")
+else:
+    print("Absolute mouse: disabled")
 
 
 def scale_absolute(value, size):
@@ -510,6 +512,7 @@ def send_status(sock):
         "automove": auto_move_enabled,
         "automove_interval": mouse_move_interval,
         "mouse_absolute": absolute_mouse is not None,
+        "screen": [screen_width, screen_height] if absolute_mouse else None,
         "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
     }
     send_response(sock, "200 OK", "application/json", json.dumps(status))
@@ -635,12 +638,6 @@ while True:
             elif body.startswith("mouse="):
                 action, x, y = parse_mouse(body.split("=", 1)[1].strip())
                 print(f"Mouse event: {action} ({x},{y})")
-                if action in ABSOLUTE_ACTIONS and absolute_mouse:
-                    move_absolute(x, y)
-                    action = ABSOLUTE_ACTIONS[action]
-                    x = y = 0  # already there; the rest happens in place
-                    if action != "MOVE":
-                        time.sleep(wt)
                 # The pre-click sleep lets the host settle after a real move;
                 # clicking in place (0,0) — all the web UI ever sends — skips
                 # it, so a click lands the moment the command arrives.
@@ -667,6 +664,13 @@ while True:
                     mouse.click(Mouse.LEFT_BUTTON)
                     mouse.click(Mouse.LEFT_BUTTON)
                     time.sleep(wt)
+                elif action == "MOVE_TO":
+                    # A point on the screen rather than an offset; the
+                    # actions above then act wherever it landed, as on Pob.
+                    if absolute_mouse:
+                        move_absolute(x, y)
+                    else:
+                        print("MOVE_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
                 elif action == "MOVE":
                     # No trailing sleep: the web UI's trackpad drag sends many
                     # of these in a row, so latency here is directly felt.
@@ -684,8 +688,6 @@ while True:
                     # Wheel notches in y; positive scrolls up. Coalesced
                     # client-side like MOVE, so no trailing sleep either.
                     mouse.move(0, 0, y)
-                elif action in ABSOLUTE_ACTIONS:
-                    print(f"{action} needs MOUSE_ABSOLUTE=1 and a hard reset")
                 else:
                     print(f"Invalid mouse action: {action}")
 

@@ -11,7 +11,8 @@ import usb_hid
 # error, not continuously.
 storage.remount("/", readonly=False, disable_concurrent_write_protection=True)
 
-# Absolute mouse positioning (MOUSE_ABSOLUTE=1 in settings.toml). The standard
+# Absolute mouse positioning (MOUSE_ABSOLUTE=1 in settings.toml, together with
+# SCREEN_WIDTH and SCREEN_HEIGHT, which code.py checks). The standard
 # CircuitPython mouse is relative only, so this adds a second pointer, next to
 # the default devices, that reports a position from 0 to 32767 on each axis.
 # USB devices can only be declared here, so changing the setting takes a hard

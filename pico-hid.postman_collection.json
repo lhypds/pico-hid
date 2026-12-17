@@ -233,34 +233,7 @@
 								"control"
 							]
 						},
-						"description": "Move the cursor to the position (x,y) on the screen. Needs `MOUSE_ABSOLUTE=1` in settings.toml."
-					}
-				},
-				{
-					"name": "Click at (absolute)",
-					"request": {
-						"method": "POST",
-						"header": [
-							{
-								"key": "Content-Type",
-								"value": "text/plain"
-							}
-						],
-						"body": {
-							"mode": "raw",
-							"raw": "mouse=CLICK_AT(960,540)"
-						},
-						"url": {
-							"raw": "{{baseUrl}}/api/control",
-							"host": [
-								"{{baseUrl}}"
-							],
-							"path": [
-								"api",
-								"control"
-							]
-						},
-						"description": "Move to the position (x,y) on the screen, then left-click. Needs `MOUSE_ABSOLUTE=1` in settings.toml."
+						"description": "Move the cursor to the position (x,y) on the screen. Then `CLICK(0,0)` clicks there. Needs `MOUSE_ABSOLUTE=1`, `SCREEN_WIDTH` and `SCREEN_HEIGHT` in settings.toml."
 					}
 				},
 				{
