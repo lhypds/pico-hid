@@ -70,6 +70,40 @@ def service_led():
         led_off_after = None
 
 
+# Hardware watchdog: once started, just before the main loop, the board
+# hard-resets itself if nothing feeds it for WATCHDOG_TIMEOUT seconds — a hang
+# anywhere (the WiFi stack, a USB report the host never takes, a stuck socket)
+# ends in a reboot instead of a board that has to be replugged. wdt is None
+# until then, so feed() costs nothing during setup.
+WATCHDOG_TIMEOUT = 8  # the RP2040's counter tops out at about 8.3s
+wdt = None
+
+
+def feed():
+    if wdt is not None:
+        wdt.feed()
+
+
+def nap(seconds):
+    """time.sleep that goes on feeding the watchdog, for waits that can
+    outlast it: a drag's hold and stay, a recorded path's gaps."""
+    end = time.monotonic() + seconds
+    while True:
+        feed()
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(left, 1))
+
+
+# Why the board last came up: WATCHDOG means the watchdog had to reset it,
+# SOFTWARE an /api/reboot (or ./reboot.sh), POWER_ON a plug-in.
+try:
+    reset_reason = str(microcontroller.cpu.reset_reason).split(".")[-1]
+except Exception:
+    reset_reason = "UNKNOWN"
+print(f"Reset reason: {reset_reason}")
+
 time.sleep(1)  # let the HID devices finish initializing
 wt = 0.2
 # Keys hold much shorter than wt: USB HID polls every few ms, and the board
@@ -151,9 +185,29 @@ def set_wifi_reset_flag(on):
 # reset can't fix them, so they never trigger one.
 SETTINGS_ERRORS = ("no network", "authentication", "auth fail")
 
+# On a fresh boot it never gives up: a router that is down, or rebooting, at
+# power-up is back sooner or later, and a board that had exited would sit
+# dead until replugged. After max_attempts it slows to every WIFI_RETRY_S and
+# says so in error.txt. No resets meanwhile — the radio isn't wedged on a fresh
+# boot, and each reset would drop the USB devices off the target machine.
+WIFI_RETRY_S = 30
+
+
+def settings_hint(error):
+    if any(s in error.lower() for s in SETTINGS_ERRORS):
+        print(
+            f"Check WIFI_SSID / WIFI_PASSWORD in settings.toml ({error}). "
+            "The Pico W and Pico 2 W only join 2.4 GHz networks."
+        )
+        return True
+    return False
+
+
 connected = False
 last_error = ""
-for attempt in range(1, max_attempts + 1):
+attempt = 0
+while True:
+    attempt += 1
     try:
         wifi.radio.connect(wifi_ssid, wifi_password)
         print("Connected to WiFi")
@@ -161,20 +215,29 @@ for attempt in range(1, max_attempts + 1):
         break
     except Exception as e:
         last_error = str(e)
-        print(f"Failed to connect to WiFi (Attempt {attempt}/{max_attempts}): {e}")
-        if attempt < max_attempts:
-            time.sleep(5)
+        print(f"Failed to connect to WiFi (attempt {attempt}): {e}")
+    if not is_fresh_boot and attempt >= max_attempts:
+        break
+    if attempt == max_attempts:
+        settings_hint(last_error)
+        message = (
+            f"Could not connect to WiFi, still trying every {WIFI_RETRY_S}s: "
+            f"{last_error}"
+        )
+        print(message)
+        write_error_file(message)
+    time.sleep(5 if attempt < max_attempts else WIFI_RETRY_S)
 
 if connected:
     set_wifi_reset_flag(False)
+    if attempt > max_attempts:
+        try:
+            os.remove("/error.txt")  # the "still trying" note is out of date
+        except OSError:
+            pass
 else:
-    settings_problem = any(s in last_error.lower() for s in SETTINGS_ERRORS)
-    if settings_problem:
-        print(
-            f"Check WIFI_SSID / WIFI_PASSWORD in settings.toml ({last_error}). "
-            "The Pico W and Pico 2 W only join 2.4 GHz networks."
-        )
-    elif not is_fresh_boot and not wifi_reset_flag():
+    # Only a reload-run gets here: a fresh boot keeps trying above.
+    if not settings_hint(last_error) and not wifi_reset_flag():
         print("WiFi radio wedged by the soft reload -- hard-resetting to recover")
         set_wifi_reset_flag(True)
         time.sleep(1)  # let the message reach the serial console before USB drops
@@ -426,7 +489,7 @@ def drag(dx, dy, extra):
     """DRAG(dx,dy,hold,stay): by an offset, from wherever the cursor is."""
     hold, stay = drag_times(extra)
     mouse.press(Mouse.LEFT_BUTTON)
-    time.sleep(hold)
+    nap(hold)
     # Each step goes to its share of the whole, rounded, so the steps add up
     # to exactly (dx, dy) however it divides.
     done_x = done_y = 0
@@ -436,7 +499,7 @@ def drag(dx, dy, extra):
         move_relative(to_x - done_x, to_y - done_y)
         done_x, done_y = to_x, to_y
         time.sleep(DRAG_STEP_S)
-    time.sleep(stay)
+    nap(stay)
     mouse.release(Mouse.LEFT_BUTTON)
 
 
@@ -469,7 +532,9 @@ def drag_path(text):
         due = max(0, min(t - first, DRAG_PATH_MAX_MS)) / 1000
         wait = due - (time.monotonic() - started)
         if wait > 0:
-            time.sleep(wait)
+            nap(wait)
+        else:
+            feed()  # a minute of points with no gaps still feeds it
         move_absolute(x, y)
     mouse.release(Mouse.LEFT_BUTTON)
 
@@ -481,7 +546,7 @@ def drag_to(x, y, extra):
     hold, stay = drag_times(extra)
     start = absolute_at
     mouse.press(Mouse.LEFT_BUTTON)
-    time.sleep(hold)
+    nap(hold)
     if start is None:
         move_absolute(x, y)
     else:
@@ -491,8 +556,16 @@ def drag_to(x, y, extra):
                 start[1] + round((y - start[1]) * i / DRAG_STEPS),
             )
             time.sleep(DRAG_STEP_S)
-    time.sleep(stay)
+    nap(stay)
     mouse.release(Mouse.LEFT_BUTTON)
+
+
+def type_text(text):
+    """keyboard_layout.write, a slice at a time: 8KB of text takes longer to
+    type than the watchdog waits."""
+    for i in range(0, len(text), 32):
+        keyboard_layout.write(text[i : i + 32])
+        feed()
 
 
 # Periodic mouse jiggle. Interval defaults to 30s when MOUSE_MOVE_INTERVAL is
@@ -517,6 +590,7 @@ print(f"Interval: {mouse_move_interval}s")
 #   GET  /control      drive the target: text field, keyboard mirror, trackpad
 #   GET  /api/status   the board's state, as JSON
 #   POST /api/control  one command: typing, keycode, consumer, mouse, automove
+#   POST /api/reboot   hard-reset the board, as ./reboot.sh does over USB
 #
 # /<board_id> is kept so links to the old address (where "/" used to redirect)
 # still work. local_board_scan.sh identifies a board by the id /api/status gives.
@@ -532,6 +606,7 @@ STATIC_FILES = {
 }
 CONTROL_PATH = "/api/control"
 STATUS_PATH = "/api/status"
+REBOOT_PATH = "/api/reboot"
 
 started_at = time.monotonic()
 command_count = 0  # commands run since boot, for the status page
@@ -541,6 +616,7 @@ def send_all(sock, data):
     view = memoryview(data)
     sent = 0
     while sent < len(view):
+        feed()  # each send may wait out its 5s timeout; a page takes many
         sent += sock.send(view[sent:])
 
 
@@ -558,6 +634,7 @@ def read_request(sock):
     content_length = 0
     # 8KB cap so a malformed request can't grow the buffer unbounded.
     while len(request) < 8192:
+        feed()  # a slow client gets 5s a read, and may take several
         n = sock.recv_into(buffer)
         if n == 0:  # client closed its end, nothing more is coming
             break
@@ -652,6 +729,10 @@ def send_status(sock):
         "rssi": rssi,
         "usb": supervisor.runtime.usb_connected,
         "uptime": int(time.monotonic() - started_at),
+        # Why it last came up: WATCHDOG means it hung and reset itself.
+        "reset_reason": reset_reason,
+        "watchdog": wdt is not None,
+        "reboot": True,  # takes POST /api/reboot
         "commands": command_count,
         "automove": auto_move_enabled,
         "automove_interval": mouse_move_interval,
@@ -673,214 +754,345 @@ def send_status(sock):
 # a repeat of this token identifies such a retry so it isn't run twice.
 last_seq = None
 
-while True:
-    current_time = time.monotonic()
-    service_led()
 
-    client_socket = None
+def hard_reset(reason):
+    """Let go of everything held on the target, then reset the board: boot.py
+    and code.py run again from power-up, WiFi included."""
+    print(reason)
+    keyboard.release_all()
+    mouse.release_all()
+    time.sleep(0.5)  # let a reply leave and the line reach the console
+    microcontroller.reset()
+
+
+# Losing the network while running. Every WIFI_CHECK_S the loop asks whether
+# the radio is still on the network; dropped off it, the board rejoins in
+# place for up to RECONNECT_FOR_S, and hard-resets if it can't — the reset
+# then comes up on a fresh boot, which goes on trying without resetting
+# again, so a router that is off for an hour costs one reset, not a loop.
+#
+# The radio can also stay "connected" while nothing gets through, the CYW43
+# wedged. So every PING_EVERY_S it pings the gateway, and PING_FAILS_MAX
+# misses in a row reset the board — but only a gateway that has answered
+# once: one that ignores pings says nothing about the board.
+WIFI_CHECK_S = 5
+RECONNECT_FOR_S = 60
+PING_EVERY_S = 30
+PING_FAILS_MAX = 3
+last_wifi_check = time.monotonic()
+last_ping = 0
+ping_fails = 0
+gateway_answers = False
+
+
+def wifi_connected():
     try:
-        client_socket, client_address = server_socket.accept()
-        led_on()
-        # The accepted socket inherits the listener's 1s timeout, meant for
-        # polling accept(). Don't jump straight to a long timeout: Safari
-        # (iOS above all) opens speculative connections it never sends a byte
-        # on, and this single-threaded loop would sit blocked on each one
-        # while real requests queue behind it. So 0.5s for the first byte;
-        # read_request() relaxes to 5s once data is actually flowing.
-        client_socket.settimeout(0.5)
+        return wifi.radio.connected and wifi.radio.ipv4_address is not None
+    except AttributeError:  # older CircuitPython without radio.connected
+        return wifi.radio.ipv4_address is not None
 
-        request_str = read_request(client_socket)
 
-        request_line = request_str.split("\r\n", 1)[0]
-        request_parts = request_line.split(" ")
-        method = request_parts[0] if request_parts else ""
-        path = request_parts[1] if len(request_parts) > 1 else "/"
-        # A page is the same page with a query or a slash after it.
-        path = path.split("?")[0].rstrip("/") or "/"
-        body = request_str.split("\r\n\r\n", 1)[1] if "\r\n\r\n" in request_str else ""
+def gateway_ok(now):
+    global last_ping, ping_fails, gateway_answers
+    if now - last_ping < PING_EVERY_S:
+        return True
+    last_ping = now
+    try:
+        gateway = wifi.radio.ipv4_gateway
+        answered = gateway is not None and wifi.radio.ping(gateway, timeout=1) is not None
+    except Exception:
+        answered = False
+    if answered:
+        gateway_answers = True
+        ping_fails = 0
+        return True
+    if not gateway_answers:
+        return True
+    ping_fails += 1
+    print(f"WiFi: gateway did not answer a ping ({ping_fails}/{PING_FAILS_MAX})")
+    return ping_fails < PING_FAILS_MAX
 
-        print(f"{method} {path}{' ' + body if body else ''} from {client_address[0]}")
 
-        if not request_str:
-            pass  # closed without asking for anything; nobody to answer
-        elif method == "GET" and path == STATUS_PATH:
-            send_status(client_socket)
-        elif method == "GET" and path != CONTROL_PATH:
-            serve_static(client_socket, path)
-        elif method != "POST":
-            send_response(
-                client_socket,
-                "405 Method Not Allowed",
-                "text/plain",
-                "Method Not Allowed",
+def reconnect_wifi():
+    """Back on the network in place if it can be — no reset, so the target
+    keeps its USB devices — or a hard reset if not."""
+    message = "WiFi: lost the network, reconnecting"
+    print(message)
+    write_error_file(message)
+    deadline = time.monotonic() + RECONNECT_FOR_S
+    while time.monotonic() < deadline:
+        feed()
+        try:
+            # timeout under the watchdog's, so a slow attempt isn't a hang
+            wifi.radio.connect(wifi_ssid, wifi_password, timeout=5)
+        except Exception as e:
+            print(f"WiFi: reconnect failed: {e}")
+            nap(2)
+            continue
+        if str(wifi.radio.ipv4_address) != str(ip_address):
+            # ip.txt, mDNS and the listening socket all have the old one
+            hard_reset(
+                f"WiFi: back on a new IP ({wifi.radio.ipv4_address}) -- hard-resetting"
             )
-        elif path != CONTROL_PATH:
-            send_response(
-                client_socket,
-                "404 Not Found",
-                "text/plain",
-                "Not Found - POST commands to /api/control",
-            )
-        else:
-            # Reply before running the command: HID actions are slow on
-            # purpose and the caller doesn't need a result, so answering
-            # afterwards just surfaces as "Failed to fetch" in the browser
-            # even though the command ran fine.
-            send_response(client_socket, "200 OK", "text/plain", "OK")
-            client_socket.close()
-            client_socket = None
-
-            # Commands from the web UI carry a "seq=<token>&" prefix; commands
-            # sent without one (curl, the Go client) always execute.
-            duplicate = False
-            if body.startswith("seq="):
-                parts = body.split("&", 1)
-                seq = parts[0][4:]
-                body = parts[1] if len(parts) > 1 else ""
-                duplicate = seq == last_seq
-                last_seq = seq
-
-            if not duplicate:
-                command_count += 1
-
-            if duplicate:
-                print(f"Duplicate command (seq {last_seq}), skipping")
-
-            # "," separates keys pressed one after another, "+" joins keys
-            # held together as a chord: "CTRL+c" or "CTRL+c,CTRL+v".
-            elif body.startswith("keycode="):
-                for chord in body.split("=", 1)[1].strip().split(","):
-                    press_chord(chord)
-
-            # "," separates consumer-control taps sent one after another.
-            # These don't chord — the HID consumer report carries one usage
-            # at a time, and none of them mean anything held together.
-            elif body.startswith("consumer="):
-                for name in body.split("=", 1)[1].strip().split(","):
-                    name = name.strip()
-                    code = consumer_map.get(name)
-                    if code is None:
-                        print(f"Invalid consumer control: {name}")
-                        continue
-                    consumer_control.send(code)
-                    time.sleep(key_wt)
-
-            elif body.startswith("typing="):
-                # No strip() here: fetch bodies arrive exact, and a lone or
-                # trailing space is a real keystroke — the web UI's mirror
-                # mode sends each space as its own typing= command.
-                text = body.split("=", 1)[1]
-                print(f"Typing text: {text}")
-                keyboard_layout.write(text)
-
-            elif body.startswith("automove="):
-                command = body.split("=", 1)[1].strip()
-                if command == "START":
-                    auto_move_enabled = True
-                    last_mouse_move_time = current_time
-                    print("Auto mouse movement started")
-                elif command == "STOP":
-                    auto_move_enabled = False
-                    print("Auto mouse movement stopped")
-                else:
-                    print(f"Invalid automove command: {command}")
-
-            elif body.startswith("drag="):
-                if absolute_mouse:
-                    try:
-                        drag_path(body.split("=", 1)[1])
-                    except ValueError:
-                        print("Invalid drag path")
-                        mouse.release(Mouse.LEFT_BUTTON)
-                else:
-                    print("drag= needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
-
-            elif body.startswith("mouse="):
-                action, x, y, extra = parse_mouse(body.split("=", 1)[1].strip())
-                print(f"Mouse event: {action} ({x},{y}){' ' + str(extra) if extra else ''}")
-                # A relative move leaves the cursor somewhere MOVE_TO did not
-                # put it, so DRAG_TO no longer knows where it starts from.
-                if action not in ("MOVE_TO", "DRAG_TO", "SCROLL") and (x or y):
-                    absolute_at = None
-                # The pre-click sleep lets the host settle after a real move;
-                # clicking in place (0,0) — all the web UI ever sends — skips
-                # it, so a click lands the moment the command arrives.
-                if action == "CLICK":
-                    if x or y:
-                        mouse.move(x, y)
-                        time.sleep(wt)
-                    mouse.click(Mouse.LEFT_BUTTON)
-                    time.sleep(wt)
-                elif action == "RIGHT_CLICK":
-                    if x or y:
-                        mouse.move(x, y)
-                        time.sleep(wt)
-                    mouse.click(Mouse.RIGHT_BUTTON)
-                    time.sleep(wt)
-                elif action == "DOUBLE_CLICK":
-                    # While the left button is held (a PRESS the web UI ends
-                    # with a quick in-place lift), pressing again is a no-op,
-                    # so this lands as up, down, up — completing the held
-                    # press into a double-click with tight timing.
-                    if x or y:
-                        mouse.move(x, y)
-                        time.sleep(wt)
-                    mouse.click(Mouse.LEFT_BUTTON)
-                    mouse.click(Mouse.LEFT_BUTTON)
-                    time.sleep(wt)
-                elif action == "MOVE_TO":
-                    # A point on the screen rather than an offset; the
-                    # actions above then act wherever it landed, as on Pob.
-                    if absolute_mouse:
-                        move_absolute(x, y)
-                    else:
-                        print("MOVE_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
-                elif action == "MOVE":
-                    # No trailing sleep: the web UI's trackpad drag sends many
-                    # of these in a row, so latency here is directly felt.
-                    mouse.move(x, y)
-                elif action == "PRESS":
-                    # Hold the left button down until RELEASE; MOVEs in
-                    # between become a drag. No sleeps: these bracket a
-                    # stream of MOVEs, and USB HID keeps events ordered.
-                    mouse.move(x, y)
-                    mouse.press(Mouse.LEFT_BUTTON)
-                elif action == "RELEASE":
-                    mouse.move(x, y)
-                    mouse.release(Mouse.LEFT_BUTTON)
-                elif action == "DRAG":
-                    drag(x, y, extra)
-                elif action == "DRAG_TO":
-                    if absolute_mouse:
-                        drag_to(x, y, extra)
-                    else:
-                        print("DRAG_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
-                elif action == "SCROLL":
-                    # Wheel notches in y; positive scrolls up. Coalesced
-                    # client-side like MOVE, so no trailing sleep either.
-                    mouse.move(0, 0, y)
-                else:
-                    print(f"Invalid mouse action: {action}")
-
-    except Exception as e:
-        # errno 116 (ETIMEDOUT) is the accept() poll finding no connection,
-        # or an accepted connection that never sent a byte (browsers abandon
-        # speculative connections). getattr because not every exception has
-        # an errno.
-        if getattr(e, "errno", None) == 116:
+        print("WiFi: reconnected")
+        try:
+            os.remove("/error.txt")
+        except OSError:
             pass
-        else:
-            message = f"An unexpected error occurred: {e}"
-            print(message)
-            write_error_file(message)
-    finally:
-        # Always close the client socket — each leaked socket is gone for
-        # good, and an exhausted pool stops the server accepting entirely.
-        if client_socket is not None:
-            client_socket.close()
+        return
+    hard_reset(f"WiFi: not back after {RECONNECT_FOR_S}s -- hard-resetting")
 
-    if auto_move_enabled and current_time - last_mouse_move_time >= mouse_move_interval:
-        mouse.move(1, 0)
-        time.sleep(wt)
-        mouse.move(-1, 0)
-        last_mouse_move_time = current_time
+
+# Started last, once everything above has come up: the WiFi connect can
+# legitimately take longer than the timeout. Every pass of the loop below
+# feeds it — accept() times out each second even when nothing arrives — and so
+# does anything inside that can run long.
+try:
+    from watchdog import WatchDogMode
+
+    wdt = microcontroller.watchdog
+    wdt.timeout = WATCHDOG_TIMEOUT
+    wdt.mode = WatchDogMode.RESET
+    print(f"Watchdog: on, resets after {WATCHDOG_TIMEOUT}s without a feed")
+except Exception as e:
+    wdt = None
+    print(f"Watchdog: unavailable ({e})")
+
+# The finally stops the watchdog whenever code.py ends — Ctrl-C (stop.sh,
+# reboot.sh), an auto-reload after a file is saved — or it would reset the
+# board from under the REPL, or under a reload still connecting to WiFi.
+try:
+    while True:
+        feed()
+        current_time = time.monotonic()
+        service_led()
+
+        if current_time - last_wifi_check >= WIFI_CHECK_S:
+            last_wifi_check = current_time
+            if not wifi_connected():
+                reconnect_wifi()
+            elif not gateway_ok(current_time):
+                hard_reset("WiFi: the gateway stopped answering -- hard-resetting")
+
+        client_socket = None
+        try:
+            client_socket, client_address = server_socket.accept()
+            led_on()
+            # The accepted socket inherits the listener's 1s timeout, meant for
+            # polling accept(). Don't jump straight to a long timeout: Safari
+            # (iOS above all) opens speculative connections it never sends a byte
+            # on, and this single-threaded loop would sit blocked on each one
+            # while real requests queue behind it. So 0.5s for the first byte;
+            # read_request() relaxes to 5s once data is actually flowing.
+            client_socket.settimeout(0.5)
+
+            request_str = read_request(client_socket)
+
+            request_line = request_str.split("\r\n", 1)[0]
+            request_parts = request_line.split(" ")
+            method = request_parts[0] if request_parts else ""
+            path = request_parts[1] if len(request_parts) > 1 else "/"
+            # A page is the same page with a query or a slash after it.
+            path = path.split("?")[0].rstrip("/") or "/"
+            body = request_str.split("\r\n\r\n", 1)[1] if "\r\n\r\n" in request_str else ""
+
+            print(f"{method} {path}{' ' + body if body else ''} from {client_address[0]}")
+
+            if not request_str:
+                pass  # closed without asking for anything; nobody to answer
+            elif method == "GET" and path == STATUS_PATH:
+                send_status(client_socket)
+            elif method == "GET" and path not in (CONTROL_PATH, REBOOT_PATH):
+                serve_static(client_socket, path)
+            elif method != "POST":
+                send_response(
+                    client_socket,
+                    "405 Method Not Allowed",
+                    "text/plain",
+                    "Method Not Allowed",
+                )
+            elif path == REBOOT_PATH:
+                # POST only, so a browser prefetching the address can't set it
+                # off. Answer first: once reset, nothing is left to reply.
+                send_response(client_socket, "200 OK", "text/plain", "Rebooting")
+                client_socket.close()
+                client_socket = None
+                hard_reset(f"Reboot requested by {client_address[0]} -- hard-resetting")
+            elif path != CONTROL_PATH:
+                send_response(
+                    client_socket,
+                    "404 Not Found",
+                    "text/plain",
+                    "Not Found - POST commands to /api/control",
+                )
+            else:
+                # Reply before running the command: HID actions are slow on
+                # purpose and the caller doesn't need a result, so answering
+                # afterwards just surfaces as "Failed to fetch" in the browser
+                # even though the command ran fine.
+                send_response(client_socket, "200 OK", "text/plain", "OK")
+                client_socket.close()
+                client_socket = None
+
+                # Commands from the web UI carry a "seq=<token>&" prefix; commands
+                # sent without one (curl, the Go client) always execute.
+                duplicate = False
+                if body.startswith("seq="):
+                    parts = body.split("&", 1)
+                    seq = parts[0][4:]
+                    body = parts[1] if len(parts) > 1 else ""
+                    duplicate = seq == last_seq
+                    last_seq = seq
+
+                if not duplicate:
+                    command_count += 1
+
+                if duplicate:
+                    print(f"Duplicate command (seq {last_seq}), skipping")
+
+                # "," separates keys pressed one after another, "+" joins keys
+                # held together as a chord: "CTRL+c" or "CTRL+c,CTRL+v".
+                elif body.startswith("keycode="):
+                    for chord in body.split("=", 1)[1].strip().split(","):
+                        press_chord(chord)
+                        feed()
+
+                # "," separates consumer-control taps sent one after another.
+                # These don't chord — the HID consumer report carries one usage
+                # at a time, and none of them mean anything held together.
+                elif body.startswith("consumer="):
+                    for name in body.split("=", 1)[1].strip().split(","):
+                        name = name.strip()
+                        code = consumer_map.get(name)
+                        if code is None:
+                            print(f"Invalid consumer control: {name}")
+                            continue
+                        consumer_control.send(code)
+                        time.sleep(key_wt)
+                        feed()
+
+                elif body.startswith("typing="):
+                    # No strip() here: fetch bodies arrive exact, and a lone or
+                    # trailing space is a real keystroke — the web UI's mirror
+                    # mode sends each space as its own typing= command.
+                    text = body.split("=", 1)[1]
+                    print(f"Typing text: {text}")
+                    type_text(text)
+
+                elif body.startswith("automove="):
+                    command = body.split("=", 1)[1].strip()
+                    if command == "START":
+                        auto_move_enabled = True
+                        last_mouse_move_time = current_time
+                        print("Auto mouse movement started")
+                    elif command == "STOP":
+                        auto_move_enabled = False
+                        print("Auto mouse movement stopped")
+                    else:
+                        print(f"Invalid automove command: {command}")
+
+                elif body.startswith("drag="):
+                    if absolute_mouse:
+                        try:
+                            drag_path(body.split("=", 1)[1])
+                        except ValueError:
+                            print("Invalid drag path")
+                            mouse.release(Mouse.LEFT_BUTTON)
+                    else:
+                        print("drag= needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
+
+                elif body.startswith("mouse="):
+                    action, x, y, extra = parse_mouse(body.split("=", 1)[1].strip())
+                    print(f"Mouse event: {action} ({x},{y}){' ' + str(extra) if extra else ''}")
+                    # A relative move leaves the cursor somewhere MOVE_TO did not
+                    # put it, so DRAG_TO no longer knows where it starts from.
+                    if action not in ("MOVE_TO", "DRAG_TO", "SCROLL") and (x or y):
+                        absolute_at = None
+                    # The pre-click sleep lets the host settle after a real move;
+                    # clicking in place (0,0) — all the web UI ever sends — skips
+                    # it, so a click lands the moment the command arrives.
+                    if action == "CLICK":
+                        if x or y:
+                            mouse.move(x, y)
+                            time.sleep(wt)
+                        mouse.click(Mouse.LEFT_BUTTON)
+                        time.sleep(wt)
+                    elif action == "RIGHT_CLICK":
+                        if x or y:
+                            mouse.move(x, y)
+                            time.sleep(wt)
+                        mouse.click(Mouse.RIGHT_BUTTON)
+                        time.sleep(wt)
+                    elif action == "DOUBLE_CLICK":
+                        # While the left button is held (a PRESS the web UI ends
+                        # with a quick in-place lift), pressing again is a no-op,
+                        # so this lands as up, down, up — completing the held
+                        # press into a double-click with tight timing.
+                        if x or y:
+                            mouse.move(x, y)
+                            time.sleep(wt)
+                        mouse.click(Mouse.LEFT_BUTTON)
+                        mouse.click(Mouse.LEFT_BUTTON)
+                        time.sleep(wt)
+                    elif action == "MOVE_TO":
+                        # A point on the screen rather than an offset; the
+                        # actions above then act wherever it landed, as on Pob.
+                        if absolute_mouse:
+                            move_absolute(x, y)
+                        else:
+                            print("MOVE_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
+                    elif action == "MOVE":
+                        # No trailing sleep: the web UI's trackpad drag sends many
+                        # of these in a row, so latency here is directly felt.
+                        mouse.move(x, y)
+                    elif action == "PRESS":
+                        # Hold the left button down until RELEASE; MOVEs in
+                        # between become a drag. No sleeps: these bracket a
+                        # stream of MOVEs, and USB HID keeps events ordered.
+                        mouse.move(x, y)
+                        mouse.press(Mouse.LEFT_BUTTON)
+                    elif action == "RELEASE":
+                        mouse.move(x, y)
+                        mouse.release(Mouse.LEFT_BUTTON)
+                    elif action == "DRAG":
+                        drag(x, y, extra)
+                    elif action == "DRAG_TO":
+                        if absolute_mouse:
+                            drag_to(x, y, extra)
+                        else:
+                            print("DRAG_TO needs MOUSE_ABSOLUTE=1, SCREEN_WIDTH, SCREEN_HEIGHT and a hard reset")
+                    elif action == "SCROLL":
+                        # Wheel notches in y; positive scrolls up. Coalesced
+                        # client-side like MOVE, so no trailing sleep either.
+                        mouse.move(0, 0, y)
+                    else:
+                        print(f"Invalid mouse action: {action}")
+
+        except Exception as e:
+            # errno 116 (ETIMEDOUT) is the accept() poll finding no connection,
+            # or an accepted connection that never sent a byte (browsers abandon
+            # speculative connections). getattr because not every exception has
+            # an errno.
+            if getattr(e, "errno", None) == 116:
+                pass
+            else:
+                message = f"An unexpected error occurred: {e}"
+                print(message)
+                write_error_file(message)
+        finally:
+            # Always close the client socket — each leaked socket is gone for
+            # good, and an exhausted pool stops the server accepting entirely.
+            if client_socket is not None:
+                client_socket.close()
+
+        if auto_move_enabled and current_time - last_mouse_move_time >= mouse_move_interval:
+            mouse.move(1, 0)
+            time.sleep(wt)
+            mouse.move(-1, 0)
+            last_mouse_move_time = current_time
+finally:
+    if wdt is not None:
+        try:
+            wdt.deinit()
+        except Exception:
+            pass

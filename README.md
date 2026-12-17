@@ -52,6 +52,46 @@ arrives and goes out shortly after, so you can tell at a glance whether the
 board is receiving anything without opening the console.  
 
 
+Watchdog and remote reboot
+--------------------------
+
+Once the server is up, a hardware watchdog watches the board: if it hangs for
+8 seconds (the WiFi stack, a USB report the host never takes, a stuck socket)
+it hard-resets itself and comes back on its own. It is stopped whenever
+`code.py` ends (Ctrl-C, `stop.sh`, an auto-reload after a save), so it never
+resets the board from under the REPL. `/api/status` says why the board last
+came up (`reset_reason`): `WATCHDOG` means it hung and recovered.  
+
+It also looks after its WiFi. At power-up it keeps trying to join until it
+does — every 5s, then every 30s with a note in `error.txt` — instead of giving
+up, so a router that was down when the board came up is no reason to replug
+it. While running it checks every 5s that it is still on the network: dropped
+off, it rejoins in place (the target keeps its keyboard and mouse) and, not
+back within a minute or back on a different IP, hard-resets. Every 30s it also
+pings the gateway, and three misses in a row reset it — the radio can claim to
+be connected with nothing getting through. A gateway that never answered a
+ping is not held against it.  
+
+`./reboot.sh` hard-resets the board over USB when it is plugged into this
+machine, and otherwise over the network with `POST /api/reboot`, then waits for
+it to come back. Over the network it scans the whole local network first and
+lists every board it found — id, address, uptime, whether a machine is on its
+USB end, why it last reset — to pick one with the arrow keys and Enter (q or
+Esc cancels). Either way it asks before resetting; `-y` skips the question.  
+
+```
+./reboot.sh                     # USB if plugged in, else scan the network and pick
+./reboot.sh --net               # scan the network and pick, even if plugged in
+./reboot.sh ph-3f9a             # that board, by id (ph-3f9a.local, else a scan)
+./reboot.sh 192.168.1.50        # that board, by address
+./reboot.sh /dev/cu.usbmodemX   # that serial port
+./reboot.sh -y ph-3f9a          # without asking, for scripts
+```
+
+Or by hand: `curl -X POST http://ph-3f9a.local/api/reboot`. Like every other
+command, it is open to anyone on the network the board is on.  
+
+
 API Interface
 -------------
 
@@ -64,6 +104,7 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 | `GET` | `/control` | The control page: text field, keyboard mirror, trackpad |
 | `GET` | `/api/status` | The board's state, as JSON |
 | `POST` | `/api/control` | One command |
+| `POST` | `/api/reboot` | Hard-reset the board (see [Watchdog and remote reboot](#watchdog-and-remote-reboot)) |
 
 Commands are POSTed to `/api/control`, one per request, as raw text:  
 `curl -d 'keycode=ENTER' http://ph-3f9a.local/api/control`  
@@ -76,7 +117,9 @@ still posts there gets a 404 and nothing is typed. The path is the one
 
 `GET /api/status` answers with the board's id and address, WiFi network and
 signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
-started (`uptime`), commands run, whether auto movement is on, whether
+started (`uptime`), why it last came up (`reset_reason`: `WATCHDOG`, `SOFTWARE`,
+`POWER_ON`, …), whether the watchdog is on (`watchdog`) and it takes
+`/api/reboot` (`reboot`), commands run, whether auto movement is on, whether
 absolute mouse positioning is (`mouse_absolute`), and whether it takes `DRAG`
 and `DRAG_TO` (`drag`) and a whole `drag=` path (`drag_path`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
