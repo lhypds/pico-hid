@@ -5,9 +5,12 @@ cd "$(dirname "$0")"
 
 DEST="upload-to-board"
 
-# Default upload is code.py, public/ and settings.toml. EXTRA_ITEMS ship only
-# with --all, or automatically when the board doesn't have them yet.
-EXTRA_ITEMS=(boot.py lib)
+# Default upload is code.py, boot.py, public/ and settings.toml. boot.py goes
+# every time because code.py depends on the USB devices it declares (the
+# absolute mouse): an old one left on the board silently turns features off.
+# EXTRA_ITEMS ship only with --all, or automatically when the board doesn't
+# have them yet.
+EXTRA_ITEMS=(lib)
 
 ALL=0
 for arg in "$@"; do
@@ -15,7 +18,7 @@ for arg in "$@"; do
         --all) ALL=1 ;;
         *)
             echo "Usage: $0 [--all]" >&2
-            echo "  --all  upload boot.py and lib/ too, not just code.py, public/ and settings.toml" >&2
+            echo "  --all  upload lib/ too, not just code.py, boot.py, public/ and settings.toml" >&2
             exit 1
             ;;
     esac
@@ -31,7 +34,7 @@ for candidate in /Volumes/CIRCUITPY /media/*/CIRCUITPY /run/media/*/CIRCUITPY; d
     fi
 done
 
-ITEMS=(code.py public settings.toml)
+ITEMS=(code.py boot.py public settings.toml)
 if [ "$ALL" -eq 1 ]; then
     ITEMS+=("${EXTRA_ITEMS[@]}")
 elif [ -n "$BOARD" ]; then
@@ -52,7 +55,7 @@ elif [ -n "$BOARD" ]; then
         fi
     done
 else
-    echo "No board mounted to check for missing files — staging only code.py, public/ and settings.toml. Use --all to stage everything." >&2
+    echo "No board mounted to check for missing files — staging only code.py, boot.py, public/ and settings.toml. Use --all to stage everything." >&2
 fi
 
 rm -rf "$DEST"

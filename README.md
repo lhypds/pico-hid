@@ -166,8 +166,9 @@ the screen are moved to its edge. The relative commands above, and the
 trackpads that use them, work as before.  
 
 The setting adds a USB device, which happens in `boot.py`. To turn it on, run
-`./upload.sh --all` (a plain `./upload.sh` doesn't update `boot.py`) and then
-`./reboot.sh`. `/api/status` says whether it is on (`mouse_absolute`) and for
+`./upload.sh` (it always uploads `boot.py`) and then `./reboot.sh`, or unplug
+and replug the board: `boot.py` only runs at power-up, so saving files alone
+isn't enough. `/api/status` says whether it is on (`mouse_absolute`) and for
 which `screen`. While it is off, `MOVE_TO` does nothing, though the board still
 answers `OK`; the serial console says why.  
 
