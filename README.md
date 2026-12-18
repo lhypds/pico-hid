@@ -159,6 +159,7 @@ What a person opens sits at the top, and what a program calls sits under `/api`
 | `GET` | `/api/status` | The board's state, as JSON |
 | `POST` | `/api/control` | One command |
 | `POST` | `/api/reboot` | Hard-reset the board (see [Watchdog and remote reboot](#watchdog-and-remote-reboot)) |
+| `POST` | `/api/screen` | Set the target's screen size, `1920x1080` (see Mouse, absolute coordinates below) |
 | `POST` | `/api/update/start` | Begin an update: clear the staging folder |
 | `PUT` | `/api/update/<path>` | Stage one file (see [Updating over the network](#updating-over-the-network)) |
 | `POST` | `/api/update/apply` | Move the staged files into place and hard-reset |
@@ -177,7 +178,8 @@ signal (`rssi`, in dBm), whether a machine is on the USB end, seconds since it
 started (`uptime`), why it last came up (`reset_reason`: `WATCHDOG`, `SOFTWARE`,
 `POWER_ON`, …), whether the watchdog is on (`watchdog`) and it takes
 `/api/reboot` (`reboot`) and `/api/update` (`update`), commands run, whether auto movement is on, whether
-absolute mouse positioning is (`mouse_absolute`), and whether it takes `DRAG`
+absolute mouse positioning is (`mouse_absolute`) and for which `screen`, whether it
+takes `/api/screen` (`screen_set`), and whether it takes `DRAG`
 and `DRAG_TO` (`drag`) and a whole `drag=` path (`drag_path`). `"device":
 "pico-hid"` is how a client looking for boards on the network — Pob's **Scan**
 button — tells one from anything else that answers on port 80.  
@@ -288,6 +290,15 @@ physical size works, as long as `x` and `y` use the same one; when Pob drives
 the board, it must be the size Pob's **Screen** is set to. Positions outside
 the screen are moved to its edge. The relative commands above, and the
 trackpads that use them, work as before.  
+
+The screen size can also be set over the network, without a reset — this is
+what Pob does when its **Screen** differs from the board's:  
+`curl -d '1920x1080' http://ph-3f9a.local/api/screen`  
+The board uses it at once and writes `SCREEN_WIDTH` and `SCREEN_HEIGHT` into
+`settings.toml` for the next boot, leaving the rest of the file as it was. It
+answers `400` for a size it can't read and `409` while `MOUSE_ABSOLUTE` is off
+(the USB device isn't there to position with). Like `/api/reboot`, it is open to
+anyone on the board's network.  
 
 The setting adds a USB device, which happens in `boot.py`. To turn it on, run
 `./update.sh` (it always uploads `boot.py`) and then `./reboot.sh`, or unplug

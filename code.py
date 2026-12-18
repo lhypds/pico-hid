@@ -445,7 +445,10 @@ screen_height = int(os.getenv("SCREEN_HEIGHT") or 0)
 # boot.py lists it after the standard mouse, so it is the second device that
 # calls itself a mouse.
 pointers = [d for d in usb_hid.devices if d.usage_page == 0x01 and d.usage == 0x02]
-absolute_mouse = pointers[1] if len(pointers) > 1 else None
+# The device itself, kept even while the size is missing, so POST /api/screen
+# can turn MOVE_TO on without a reset.
+absolute_device = pointers[1] if len(pointers) > 1 else None
+absolute_mouse = absolute_device
 if absolute_mouse and (screen_width <= 0 or screen_height <= 0):
     absolute_mouse = None
     write_error_file(
@@ -483,6 +486,78 @@ def move_absolute(x, y):
         absolute_mouse.send_report(
             bytes((0, px & 0xFF, px >> 8, py & 0xFF, py >> 8))
         )
+
+
+# The largest screen side /api/screen takes: past it a pixel is narrower than
+# one step of the HID range anyway.
+MAX_SCREEN_SIDE = 16384
+
+
+def parse_screen(text):
+    """"1920x1080" (or "1920,1080") to (1920, 1080), or None."""
+    text = text.strip().lower().replace(",", "x")
+    parts = text.split("x")
+    if len(parts) != 2:
+        return None
+    try:
+        w, h = int(parts[0].strip()), int(parts[1].strip())
+    except ValueError:
+        return None
+    if not (0 < w <= MAX_SCREEN_SIDE and 0 < h <= MAX_SCREEN_SIDE):
+        return None
+    return w, h
+
+
+def save_settings(values):
+    """Set KEY=value lines in settings.toml, keeping every other line as it is
+    and adding a key that isn't there. Written under a .part name and moved
+    into place, so a cut-off write never leaves half a settings.toml."""
+    try:
+        with open("/settings.toml", "r") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        lines = []
+    left = dict(values)
+    for i, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip()
+        if "=" in line and not line.lstrip().startswith("#") and key in left:
+            lines[i] = f"{key}={left.pop(key)}"
+    if lines and lines[-1] == "":
+        lines.pop()
+    for key, value in left.items():
+        lines.append(f"{key}={value}")
+    with open("/settings.toml.part", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    try:
+        os.remove("/settings.toml")  # FAT's rename won't replace a file
+    except OSError:
+        pass
+    os.rename("/settings.toml.part", "/settings.toml")
+
+
+def set_screen(w, h):
+    """The target's screen size, from POST /api/screen: in use at once — no
+    reset, the USB devices stay as they are — and kept in settings.toml for
+    the next boot. Returns an error message, or None."""
+    global screen_width, screen_height, absolute_mouse, absolute_at
+    if absolute_device is None:
+        return (
+            "Absolute positioning is off: put MOUSE_ABSOLUTE=1 in settings.toml "
+            "and hard-reset the board (./reboot.sh) first"
+        )
+    try:
+        save_settings({"SCREEN_WIDTH": w, "SCREEN_HEIGHT": h})
+    except OSError as e:
+        return f"Could not write settings.toml: {e}"
+    screen_width, screen_height = w, h
+    absolute_mouse = absolute_device
+    absolute_at = None
+    try:
+        os.remove("/error.txt")  # a missing size is no longer the problem
+    except OSError:
+        pass
+    print(f"Absolute mouse: screen set to {w}x{h}")
+    return None
 
 
 def drag(dx, dy, extra):
@@ -591,6 +666,7 @@ print(f"Interval: {mouse_move_interval}s")
 #   GET  /api/status   the board's state, as JSON
 #   POST /api/control  one command: typing, keycode, consumer, mouse, automove
 #   POST /api/reboot   hard-reset the board, as ./reboot.sh does over USB
+#   POST /api/screen   set the target's screen size, "1920x1080", for MOVE_TO
 #   POST /api/update/start   begin an update: clear the staging folder
 #   PUT  /api/update/<path>  stage one file (code.py, boot.py, settings.toml,
 #                            public/…, lib/…), the raw bytes as the body
@@ -611,6 +687,7 @@ STATIC_FILES = {
 CONTROL_PATH = "/api/control"
 STATUS_PATH = "/api/status"
 REBOOT_PATH = "/api/reboot"
+SCREEN_PATH = "/api/screen"
 UPDATE_PATH = "/api/update"
 
 started_at = time.monotonic()
@@ -757,6 +834,9 @@ def send_status(sock):
         # absolutely.
         "drag_path": True,
         "screen": [screen_width, screen_height] if absolute_mouse else None,
+        # Takes POST /api/screen: Pob sets the size itself rather than asking
+        # for settings.toml to be edited.
+        "screen_set": absolute_device is not None,
         "circuitpython": ".".join(str(n) for n in sys.implementation.version[:3]),
     }
     send_response(sock, "200 OK", "application/json", json.dumps(status))
@@ -1041,7 +1121,7 @@ try:
                     )
                 else:
                     stage_file(client_socket, name, rest, content_length)
-            elif method == "GET" and path not in (CONTROL_PATH, REBOOT_PATH):
+            elif method == "GET" and path not in (CONTROL_PATH, REBOOT_PATH, SCREEN_PATH):
                 serve_static(client_socket, path)
             elif method != "POST":
                 send_response(
@@ -1057,6 +1137,21 @@ try:
                 client_socket.close()
                 client_socket = None
                 hard_reset(f"Reboot requested by {client_address[0]} -- hard-resetting")
+            elif path == SCREEN_PATH:
+                size = parse_screen(body)
+                if size is None:
+                    send_response(
+                        client_socket,
+                        "400 Bad Request",
+                        "text/plain",
+                        f"Send the screen size as WIDTHxHEIGHT, e.g. 1920x1080 (each 1 to {MAX_SCREEN_SIDE})",
+                    )
+                else:
+                    error = set_screen(*size)
+                    if error:
+                        send_response(client_socket, "409 Conflict", "text/plain", error)
+                    else:
+                        send_response(client_socket, "200 OK", "text/plain", f"Screen {size[0]}x{size[1]}")
             elif path == UPDATE_PATH + "/start":
                 remove_tree(UPDATE_DIR)
                 os.mkdir(UPDATE_DIR)
